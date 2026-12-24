@@ -10,6 +10,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.webkit.JavascriptInterface
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.ImageButton
@@ -17,6 +19,7 @@ import android.widget.ImageButton
 class MainActivity : Activity() {
 
     private lateinit var webView: WebView
+    private var fileCallback: ValueCallback<Array<Uri>>? = null
 
     /** Bridge read by the web UI so it does not also download file offers. */
     class RustmoteNative(context: Context) {
@@ -66,6 +69,37 @@ class MainActivity : Activity() {
                 dispatchPendingOffer(view)
             }
         }
+        // Without this, <input type=file> clicks (the paperclip button in
+        // the web UI) silently do nothing in a WebView.
+        webView.webChromeClient = object : WebChromeClient() {
+            @Suppress("DEPRECATION")
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?
+            ): Boolean {
+                val callback = filePathCallback ?: return false
+                fileCallback?.onReceiveValue(null)
+                fileCallback = callback
+                val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = fileChooserParams?.acceptTypes
+                        ?.firstOrNull { it.isNotBlank() } ?: "*/*"
+                    putExtra(
+                        Intent.EXTRA_ALLOW_MULTIPLE,
+                        fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+                    )
+                }
+                return try {
+                    this@MainActivity.startActivityForResult(intent, REQUEST_FILE_CHOOSER)
+                    true
+                } catch (e: Exception) {
+                    fileCallback = null
+                    callback.onReceiveValue(null)
+                    false
+                }
+            }
+        }
         webView.addJavascriptInterface(RustmoteNative(this), "RustmoteNative")
 
         findViewById<ImageButton>(R.id.gearBtn).setOnClickListener {
@@ -96,6 +130,28 @@ class MainActivity : Activity() {
             Prefs.setNotifRequested(this)
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7)
         }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_FILE_CHOOSER) return
+        val callback = fileCallback ?: return
+        fileCallback = null
+        if (resultCode != RESULT_OK || data == null) {
+            callback.onReceiveValue(null)
+            return
+        }
+        val uris = mutableListOf<Uri>()
+        val clip = data.clipData
+        if (clip != null) {
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i).uri?.let { uris += it }
+            }
+        } else {
+            data.data?.let { uris += it }
+        }
+        callback.onReceiveValue(uris.toTypedArray())
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -143,5 +199,9 @@ class MainActivity : Activity() {
             // Keep the process (and the service) alive; do not finish().
             moveTaskToBack(true)
         }
+    }
+
+    companion object {
+        private const val REQUEST_FILE_CHOOSER = 100
     }
 }
