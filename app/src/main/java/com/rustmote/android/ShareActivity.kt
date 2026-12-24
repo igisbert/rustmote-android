@@ -43,6 +43,11 @@ class ShareActivity : Activity() {
         statusText = findViewById(R.id.statusText)
         sendBtn = findViewById(R.id.sendBtn)
 
+        val pcName = Prefs.pcName(this)
+        if (pcName.isNotBlank()) {
+            findViewById<TextView>(R.id.shareTitle).text = "Enviar a $pcName"
+        }
+
         collectItems()
         val labels = items.map { "${it.name}  (${formatSize(it.size)})" }
         findViewById<ListView>(R.id.fileList).adapter =
@@ -55,7 +60,11 @@ class ShareActivity : Activity() {
             statusText.text = "Este contenido no trae archivos para enviar."
             sendBtn.isEnabled = false
         } else {
-            statusText.text = "${items.size} archivo(s) listos para enviar al PC."
+            statusText.text = if (pcName.isNotBlank()) {
+                "${items.size} archivo(s) listos para enviar a $pcName."
+            } else {
+                "${items.size} archivo(s) listos para enviar al PC."
+            }
         }
 
         sendBtn.setOnClickListener {

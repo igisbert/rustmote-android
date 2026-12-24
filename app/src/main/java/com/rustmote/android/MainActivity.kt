@@ -108,6 +108,8 @@ class MainActivity : Activity() {
 
         loadRemote()
         startServiceSafe()
+        // Refresh the PC's display name for the share screen (background).
+        Thread { RustmoteService.fetchPcName(applicationContext) }.start()
     }
 
     override fun onStart() {

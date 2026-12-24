@@ -20,6 +20,12 @@ object Prefs {
     fun autoReceive(context: Context): Boolean =
         prefs(context).getBoolean("auto_receive", false)
 
+    fun pcName(context: Context): String = prefs(context).getString("pc_name", "") ?: ""
+
+    fun setPcName(context: Context, value: String) {
+        prefs(context).edit().putString("pc_name", value).apply()
+    }
+
     fun isPaired(context: Context): Boolean =
         host(context).isNotBlank() && token(context).isNotBlank()
 

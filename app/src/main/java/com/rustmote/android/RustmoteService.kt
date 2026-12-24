@@ -189,6 +189,7 @@ class RustmoteService : Service() {
                     lastPongAt = System.currentTimeMillis()
                     backoffMs = 2_000L
                     updateNotification("Conectado a ${Prefs.host(this@RustmoteService)}")
+                    downloads.execute { fetchPcName(this@RustmoteService) }
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
@@ -643,6 +644,38 @@ class RustmoteService : Service() {
             val ext = name.substringAfterLast('.', "").lowercase()
             return MimeTypeMap.getSingleton()
                 .getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+        }
+
+        private val pcNameClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(5, TimeUnit.SECONDS)
+                .writeTimeout(5, TimeUnit.SECONDS)
+                .build()
+        }
+
+        /**
+         * Learns the PC's name from GET /api/screen-info ("name" field,
+         * may be absent). Same base URL/token as the pairing; certificate
+         * validation stays at platform defaults (user-installed Rustmote CA
+         * is trusted via network_security_config). Call from a background
+         * thread/executor only.
+         */
+        fun fetchPcName(context: Context) {
+            try {
+                if (!Prefs.isPaired(context)) return
+                val url = "${Prefs.baseUrl(context)}/api/screen-info?t=${Uri.encode(Prefs.token(context))}"
+                val request = Request.Builder().url(url).get().build()
+                pcNameClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return
+                    val body = response.body?.string() ?: return
+                    val name = JSONObject(body).optString("name").trim()
+                    if (name.isNotEmpty()) Prefs.setPcName(context, name)
+                }
+            } catch (ignored: Exception) {
+                // Old server build without "name" (or PC unreachable): keep
+                // whatever we already had.
+            }
         }
 
         /** Lets MainActivity/BootReceiver start the service uniformly. */

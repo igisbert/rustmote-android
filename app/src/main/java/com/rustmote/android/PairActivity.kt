@@ -2,8 +2,10 @@ package com.rustmote.android
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.View
 import android.widget.Button
@@ -18,6 +20,7 @@ class PairActivity : Activity() {
     private lateinit var portInput: EditText
     private lateinit var tokenInput: EditText
     private lateinit var httpsSwitch: Switch
+    private lateinit var batteryBtn: Button
     private lateinit var errorText: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -42,9 +45,31 @@ class PairActivity : Activity() {
 
         findViewById<Button>(R.id.scanBtn).setOnClickListener { scanQr() }
         findViewById<Button>(R.id.saveBtn).setOnClickListener { saveManual() }
-        findViewById<Button>(R.id.batteryBtn).setOnClickListener { requestBatteryExemption() }
+        batteryBtn = findViewById(R.id.batteryBtn)
+        batteryBtn.setOnClickListener { requestBatteryExemption() }
         // No auto-receive switch here on purpose: that setting lives in the
         // web UI's Ajustes sheet and syncs into Prefs via the bridge.
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshBatteryButton()
+    }
+
+    /** Reflects the actual exemption state instead of looking inert. */
+    private fun refreshBatteryButton() {
+        if (!::batteryBtn.isInitialized) return
+        val powerManager = getSystemService(PowerManager::class.java)
+        val exempt = powerManager?.isIgnoringBatteryOptimizations(packageName) == true
+        if (exempt) {
+            batteryBtn.text = "Uso en segundo plano permitido ✓"
+            batteryBtn.isEnabled = false
+            batteryBtn.setTextColor(Color.parseColor("#A1A4A5"))
+        } else {
+            batteryBtn.text = "Permitir uso en segundo plano"
+            batteryBtn.isEnabled = true
+            batteryBtn.setTextColor(Color.parseColor("#FFFFFF"))
+        }
     }
 
     private fun scanQr() {
