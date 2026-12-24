@@ -100,6 +100,14 @@ class MainActivity : Activity() {
                 }
             }
         }
+        // Ask for the high frame-rate category: touchmove events are
+        // delivered frame-aligned, so a 120 Hz window also means smoother
+        // (more frequent) touchpad movements than the default 60 Hz.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            webView.setRequestedFrameRate(
+                android.view.View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+            )
+        }
         webView.addJavascriptInterface(RustmoteNative(this), "RustmoteNative")
 
         findViewById<ImageButton>(R.id.gearBtn).setOnClickListener {

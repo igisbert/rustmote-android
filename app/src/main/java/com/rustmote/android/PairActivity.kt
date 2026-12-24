@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
@@ -21,6 +22,7 @@ class PairActivity : Activity() {
     private lateinit var tokenInput: EditText
     private lateinit var httpsSwitch: Switch
     private lateinit var batteryBtn: Button
+    private lateinit var batteryHint: TextView
     private lateinit var errorText: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -46,6 +48,7 @@ class PairActivity : Activity() {
         findViewById<Button>(R.id.scanBtn).setOnClickListener { scanQr() }
         findViewById<Button>(R.id.saveBtn).setOnClickListener { saveManual() }
         batteryBtn = findViewById(R.id.batteryBtn)
+        batteryHint = findViewById(R.id.batteryHint)
         batteryBtn.setOnClickListener { requestBatteryExemption() }
         // No auto-receive switch here on purpose: that setting lives in the
         // web UI's Ajustes sheet and syncs into Prefs via the bridge.
@@ -59,6 +62,22 @@ class PairActivity : Activity() {
     /** Reflects the actual exemption state instead of looking inert. */
     private fun refreshBatteryButton() {
         if (!::batteryBtn.isInitialized) return
+        if (::batteryHint.isInitialized) {
+            val maker = Build.MANUFACTURER.lowercase()
+            batteryHint.text = when {
+                maker.contains("xiaomi") || maker.contains("redmi") ||
+                    maker.contains("poco") ->
+                    "En Xiaomi/HyperOS permite también el inicio automático " +
+                        "de Rustmote en los ajustes del sistema."
+                listOf("samsung", "oppo", "realme", "oneplus", "vivo", "huawei", "honor")
+                    .any { maker.contains(it) } ->
+                    "En algunos fabricantes conviene además permitir el inicio " +
+                        "automático en sus ajustes del sistema."
+                else ->
+                    "Pruébalo primero sin activarlo. Actívalo solo si tu móvil " +
+                        "cierra la app en segundo plano."
+            }
+        }
         val powerManager = getSystemService(PowerManager::class.java)
         val exempt = powerManager?.isIgnoringBatteryOptimizations(packageName) == true
         if (exempt) {
