@@ -130,14 +130,6 @@
             android:thumb="@drawable/switch_thumb_rm"
             android:track="@drawable/switch_track_rm" />
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:text="La recepción automática de archivos se activa en Ajustes, dentro del mando."
-            android:textColor="@color/rm_muted"
-            android:textSize="13sp" />
-
         <Button
             android:id="@+id/batteryBtn"
             android:layout_width="match_parent"

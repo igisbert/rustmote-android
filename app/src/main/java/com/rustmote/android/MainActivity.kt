@@ -9,6 +9,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.MotionEvent
+import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -20,6 +22,8 @@ class MainActivity : Activity() {
 
     private lateinit var webView: WebView
     private var fileCallback: ValueCallback<Array<Uri>>? = null
+    private var maxRefreshRate = 60f
+    private var frameBoostActive = false
 
     /** Bridge read by the web UI so it does not also download file offers. */
     class RustmoteNative(context: Context) {
@@ -100,13 +104,30 @@ class MainActivity : Activity() {
                 }
             }
         }
-        // Ask for the high frame-rate category: touchmove events are
-        // delivered frame-aligned, so a 120 Hz window also means smoother
-        // (more frequent) touchpad movements than the default 60 Hz.
+        // Touchmove events are delivered frame-aligned, so the panel rate
+        // sets the touchpad's step cadence. Ask for this panel's maximum
+        // rate only while a finger is down (like Chrome's touch boost);
+        // with no touch there is no vote, so LTPO can drop back down.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            webView.setRequestedFrameRate(
-                android.view.View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
-            )
+            maxRefreshRate = display?.supportedModes
+                ?.maxByOrNull { it.refreshRate }?.refreshRate ?: 60f
+            webView.setOnTouchListener { _, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->
+                        if (!frameBoostActive) {
+                            frameBoostActive = true
+                            webView.setRequestedFrameRate(maxRefreshRate)
+                        }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                        if (frameBoostActive) {
+                            frameBoostActive = false
+                            webView.setRequestedFrameRate(
+                                View.REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE
+                            )
+                        }
+                }
+                false
+            }
         }
         webView.addJavascriptInterface(RustmoteNative(this), "RustmoteNative")
 
