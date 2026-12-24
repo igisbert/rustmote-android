@@ -207,8 +207,12 @@ class RustmoteService : Service() {
                             if (Prefs.autoReceive(this@RustmoteService)) {
                                 Prefs.clearPendingOffer(this@RustmoteService)
                                 downloads.execute { downloadOffer(message) }
-                            } else if (!webViewVisible) {
-                                notifyOffer(message)
+                            } else {
+                                // Always keep it: if the user later opens the
+                                // app (e.g. tapping the notification body),
+                                // MainActivity re-dispatches it to the web UI.
+                                Prefs.savePendingOffer(this@RustmoteService, message.toString())
+                                if (!webViewVisible) notifyOffer(message)
                             }
                         }
                     }
@@ -617,7 +621,7 @@ class RustmoteService : Service() {
         private const val CHANNEL_ID = "rustmote_fg"
         private const val NOTIFICATION_ID = 1001
         private const val OFFER_CHANNEL_ID = "file_offers"
-        private const val OFFER_NOTIFICATION_ID = 1002
+        const val OFFER_NOTIFICATION_ID = 1002
         private const val OPEN_APP_REQUEST_CODE = 3001
         private const val DOWNLOAD_REQUEST_CODE = 3002
         const val ACTION_DOWNLOAD_PENDING = "com.rustmote.android.ACTION_DOWNLOAD_PENDING"

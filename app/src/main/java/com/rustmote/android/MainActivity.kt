@@ -2,6 +2,7 @@ package com.rustmote.android
 
 import android.Manifest
 import android.app.Activity
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -28,6 +29,17 @@ class MainActivity : Activity() {
         fun setAutoReceive(value: Boolean) {
             Prefs.setAutoReceive(appContext, value)
         }
+
+        /** The web UI accepted or dismissed the offer: drop the kept copy. */
+        @JavascriptInterface
+        fun discardPendingOffer() {
+            Prefs.clearPendingOffer(appContext)
+            try {
+                appContext.getSystemService(NotificationManager::class.java)
+                    .cancel(RustmoteService.OFFER_NOTIFICATION_ID)
+            } catch (ignored: Exception) {
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -48,7 +60,12 @@ class MainActivity : Activity() {
         }
         // Default client: same-view navigation, and SSL errors cancel
         // (onReceivedSslError is intentionally not overridden).
-        webView.webViewClient = WebViewClient()
+        webView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String) {
+                super.onPageFinished(view, url)
+                dispatchPendingOffer(view)
+            }
+        }
         webView.addJavascriptInterface(RustmoteNative(this), "RustmoteNative")
 
         findViewById<ImageButton>(R.id.gearBtn).setOnClickListener {
@@ -88,6 +105,20 @@ class MainActivity : Activity() {
             loadRemote()
             startServiceSafe()
         }
+    }
+
+    /**
+     * An offer that arrived while the web UI was not visible (kept by the
+     * service, notified) is re-dispatched to the page when it finishes
+     * loading, so tapping the notification body still lands on its popup.
+     */
+    private fun dispatchPendingOffer(view: WebView) {
+        if (Prefs.autoReceive(this)) return
+        val pending = Prefs.pendingOffer(this) ?: return
+        view.evaluateJavascript(
+            "window.dispatchEvent(new CustomEvent('rustmote:file_offer',{detail:$pending}))",
+            null
+        )
     }
 
     private fun loadRemote() {
