@@ -9,7 +9,7 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
       - name: Generar el wrapper (solo si no está versionado)
-        run: gradle wrapper --gradle-version 8.9 --distribution-type wrapper
+        run: gradle wrapper --gradle-version 8.9 --distribution-type bin
       - name: Compilar APK debug
         run: ./gradlew assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
