@@ -38,12 +38,8 @@ class MainActivity : Activity() {
             return
         }
         requestNotificationsOnce()
-        // Opt out of enforced edge-to-edge so the WebView respects the
-        // system bars instead of drawing underneath them.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.setDecorFitsSystemWindows(true)
-        }
         setContentView(R.layout.activity_main)
+        findViewById<android.view.View>(R.id.mainRoot).applySystemBarsPadding()
         webView = findViewById(R.id.webView)
         webView.settings.apply {
             javaScriptEnabled = true

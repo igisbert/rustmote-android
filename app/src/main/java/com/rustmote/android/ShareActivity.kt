@@ -3,9 +3,9 @@ package com.rustmote.android
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.ListView
@@ -37,10 +37,8 @@ class ShareActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.setDecorFitsSystemWindows(true)
-        }
         setContentView(R.layout.activity_share)
+        findViewById<View>(R.id.shareRoot).applySystemBarsPadding()
         statusText = findViewById(R.id.statusText)
         sendBtn = findViewById(R.id.sendBtn)
 

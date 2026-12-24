@@ -26,10 +26,8 @@ class PairActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.setDecorFitsSystemWindows(true)
-        }
         setContentView(R.layout.activity_pair)
+        findViewById<View>(R.id.pairRoot).applySystemBarsPadding()
 
         hostInput = findViewById(R.id.hostInput)
         portInput = findViewById(R.id.portInput)

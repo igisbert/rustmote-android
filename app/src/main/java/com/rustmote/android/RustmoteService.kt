@@ -74,9 +74,15 @@ class RustmoteService : Service() {
     override fun onCreate() {
         super.onCreate()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            // The foreground-service notification is unavoidable while the
+            // service runs; keep it as unobtrusive as the platform allows.
+            try {
+                notificationManager.deleteNotificationChannel("rustmote")
+            } catch (ignored: Exception) {
+            }
             val channel = NotificationChannel(
                 CHANNEL_ID, getString(R.string.channel_name),
-                NotificationManager.IMPORTANCE_LOW
+                NotificationManager.IMPORTANCE_MIN
             )
             notificationManager.createNotificationChannel(channel)
             val offers = NotificationChannel(
@@ -300,7 +306,14 @@ class RustmoteService : Service() {
             if (failed == 0) "Recibidos $done archivo(s) ✓"
             else "Error al recibir ($failed de ${files.length()})"
         )
-        mainHandler.postDelayed({ updateNotification(waitingText()) }, 4_000)
+        // Audible arrival notice on the HIGH-importance offers channel; the
+        // persistent (MIN) notification above is silent by design.
+        notifyReceived(done, files.length(), failed)
+        mainHandler.postDelayed({
+            updateNotification(
+                if (!socketClosed) "Conectado a ${Prefs.host(this)}" else waitingText()
+            )
+        }, 4_000)
     }
 
     private fun downloadOne(
@@ -484,6 +497,8 @@ class RustmoteService : Service() {
             .setContentIntent(openAppPendingIntent(OPEN_APP_REQUEST_CODE))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setVisibility(Notification.VISIBILITY_SECRET)
+            .setShowWhen(false)
             .apply {
                 if (percent >= 0) setProgress(100, percent.coerceIn(0, 100), false)
             }
@@ -564,6 +579,32 @@ class RustmoteService : Service() {
         }
     }
 
+    /** Completion notice the user actually hears (HIGH channel, auto-cancel). */
+    private fun notifyReceived(done: Int, total: Int, failed: Int) {
+        try {
+            val text = if (failed == 0) {
+                "Recibidos $done archivo(s) ✓"
+            } else {
+                "Error al recibir ($failed de $total)"
+            }
+            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(this, OFFER_CHANNEL_ID)
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(this)
+            }
+            val notification = builder
+                .setSmallIcon(R.drawable.ic_stat_rustmote)
+                .setContentTitle("Rustmote")
+                .setContentText(text)
+                .setContentIntent(openAppPendingIntent(OPEN_APP_REQUEST_CODE))
+                .setAutoCancel(true)
+                .build()
+            notificationManager.notify(OFFER_NOTIFICATION_ID, notification)
+        } catch (ignored: Exception) {
+        }
+    }
+
     private fun updateNotificationProgress(text: String, percent: Int) {
         if (destroyed) return
         try {
@@ -573,7 +614,7 @@ class RustmoteService : Service() {
     }
 
     companion object {
-        private const val CHANNEL_ID = "rustmote"
+        private const val CHANNEL_ID = "rustmote_fg"
         private const val NOTIFICATION_ID = 1001
         private const val OFFER_CHANNEL_ID = "file_offers"
         private const val OFFER_NOTIFICATION_ID = 1002
