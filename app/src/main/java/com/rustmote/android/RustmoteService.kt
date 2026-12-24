@@ -404,9 +404,9 @@ class RustmoteService : Service() {
     }
 
     private fun splitName(name: String): Pair<String, String> {
-        val split = name.rsplit('.', limit = 2)
-        return if (split.size == 2 && split[0].isNotEmpty()) {
-            split[0] to split[1]
+        val dot = name.lastIndexOf('.')
+        return if (dot > 0) {
+            name.substring(0, dot) to name.substring(dot + 1)
         } else {
             name to ""
         }

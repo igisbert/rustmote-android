@@ -13,7 +13,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.Switch
 import android.widget.TextView
-import com.google.android.gms.scan.GmsBarcodeScanner
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 
 class PairActivity : Activity() {
 
@@ -56,7 +56,7 @@ class PairActivity : Activity() {
     }
 
     private fun scanQr() {
-        GmsBarcodeScanner.getClient(this).start()
+        GmsBarcodeScanning.getClient(this).startScan()
             .addOnSuccessListener { barcode -> onScanned(barcode.rawValue) }
             .addOnCanceledListener { /* user backed out */ }
             .addOnFailureListener { showError("No se pudo escanear el código.") }
