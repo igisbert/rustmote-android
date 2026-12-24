@@ -14,7 +14,6 @@
         android:layout_height="48dp"
         android:layout_gravity="bottom|end"
         android:layout_margin="16dp"
-        android:background="?attr/selectableItemBackgroundBorderless"
         android:contentDescription="Ajustes"
         android:text="⚙"
         android:textSize="22sp" />
