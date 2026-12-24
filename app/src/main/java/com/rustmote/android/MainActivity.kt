@@ -104,6 +104,14 @@ class MainActivity : Activity() {
                     view.evaluateJavascript(DEEP_CLEAR_JS, null)
                     return
                 }
+                // A fresh successful load of the remote root drops any
+                // error/failed entries from history, so Back cannot land
+                // on a blank failed navigation.
+                val rootUrl = "${Prefs.baseUrl(this@MainActivity)}/?t=" +
+                    Uri.encode(Prefs.token(this@MainActivity))
+                if (url == rootUrl) {
+                    view.clearHistory()
+                }
                 dispatchPendingOffer(view)
             }
 
@@ -325,11 +333,23 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
         if (::webView.isInitialized && webView.canGoBack()) {
-            webView.goBack()
-        } else {
-            // Keep the process (and the service) alive; do not finish().
-            moveTaskToBack(true)
+            // Only traverse history within this PC's own pages. Failed or
+            // error-page entries (blank documents) must never be landed
+            // on: at the remote root, Back minimizes the app instead.
+            val list = webView.copyBackForwardList()
+            val prevIndex = list.currentIndex - 1
+            val prevUrl = if (prevIndex >= 0) {
+                list.getItemAt(prevIndex)?.url.orEmpty()
+            } else {
+                ""
+            }
+            if (prevUrl.startsWith(Prefs.baseUrl(this))) {
+                webView.goBack()
+                return
+            }
         }
+        // Keep the process (and the service) alive; do not finish().
+        moveTaskToBack(true)
     }
 
     companion object {
