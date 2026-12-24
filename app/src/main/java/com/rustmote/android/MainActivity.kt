@@ -105,25 +105,29 @@ class MainActivity : Activity() {
             }
         }
         // Touchmove events are delivered frame-aligned, so the panel rate
-        // sets the touchpad's step cadence. Ask for this panel's maximum
-        // rate only while a finger is down (like Chrome's touch boost);
-        // with no touch there is no vote, so LTPO can drop back down.
+        // sets the touchpad's step cadence. A per-View frame-rate vote only
+        // counts while the view redraws (the stationary touchpad barely
+        // does), so ask at window level instead: maximum panel rate only
+        // while a finger is down, released on lift so LTPO can drop again.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             maxRefreshRate = display?.supportedModes
                 ?.maxByOrNull { it.refreshRate }?.refreshRate ?: 60f
+            fun setWindowRefreshRate(rate: Float) {
+                val attrs = window.attributes
+                attrs.preferredRefreshRate = rate
+                window.attributes = attrs
+            }
             webView.setOnTouchListener { _, event ->
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->
                         if (!frameBoostActive) {
                             frameBoostActive = true
-                            webView.setRequestedFrameRate(maxRefreshRate)
+                            setWindowRefreshRate(maxRefreshRate)
                         }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
                         if (frameBoostActive) {
                             frameBoostActive = false
-                            webView.setRequestedFrameRate(
-                                View.REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE
-                            )
+                            setWindowRefreshRate(0f)
                         }
                 }
                 false
