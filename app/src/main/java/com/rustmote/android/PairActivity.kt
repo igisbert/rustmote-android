@@ -26,6 +26,9 @@ class PairActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(true)
+        }
         setContentView(R.layout.activity_pair)
 
         hostInput = findViewById(R.id.hostInput)
