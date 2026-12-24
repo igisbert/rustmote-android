@@ -1,11 +1,8 @@
 package com.rustmote.android
 
-import android.Manifest
 import android.app.Activity
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.View
@@ -21,7 +18,6 @@ class PairActivity : Activity() {
     private lateinit var portInput: EditText
     private lateinit var tokenInput: EditText
     private lateinit var httpsSwitch: Switch
-    private lateinit var autoReceiveSwitch: Switch
     private lateinit var errorText: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -33,7 +29,6 @@ class PairActivity : Activity() {
         portInput = findViewById(R.id.portInput)
         tokenInput = findViewById(R.id.tokenInput)
         httpsSwitch = findViewById(R.id.httpsSwitch)
-        autoReceiveSwitch = findViewById(R.id.autoReceiveSwitch)
         errorText = findViewById(R.id.errorText)
 
         if (Prefs.isPaired(this)) {
@@ -41,7 +36,6 @@ class PairActivity : Activity() {
             portInput.setText(Prefs.port(this).toString())
             tokenInput.setText(Prefs.token(this))
             httpsSwitch.isChecked = Prefs.https(this)
-            autoReceiveSwitch.isChecked = Prefs.autoReceive(this)
         } else {
             portInput.setText("48173")
         }
@@ -49,11 +43,8 @@ class PairActivity : Activity() {
         findViewById<Button>(R.id.scanBtn).setOnClickListener { scanQr() }
         findViewById<Button>(R.id.saveBtn).setOnClickListener { saveManual() }
         findViewById<Button>(R.id.batteryBtn).setOnClickListener { requestBatteryExemption() }
-
-        autoReceiveSwitch.setOnCheckedChangeListener { _, checked ->
-            Prefs.setAutoReceive(this, checked)
-            if (checked) requestNotificationPermission()
-        }
+        // No auto-receive switch here on purpose: that setting lives in the
+        // web UI's Ajustes sheet and syncs into Prefs via the bridge.
     }
 
     private fun scanQr() {
@@ -99,8 +90,8 @@ class PairActivity : Activity() {
     }
 
     private fun save(host: String, port: Int, https: Boolean, token: String) {
+        // Deliberately does not touch auto_receive: the web UI owns it.
         Prefs.savePair(this, host, port, https, token)
-        Prefs.setAutoReceive(this, autoReceiveSwitch.isChecked)
         goMain()
     }
 
@@ -127,32 +118,8 @@ class PairActivity : Activity() {
         }
     }
 
-    private fun requestNotificationPermission() {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
-        }
-    }
-
-    override fun onRequestPermissionsResult(
-        requestCode: Int, permissions: Array<out String>, grantResults: IntArray
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQUEST_NOTIFICATIONS &&
-            grantResults.firstOrNull() != PackageManager.PERMISSION_GRANTED
-        ) {
-            autoReceiveSwitch.isChecked = false
-        }
-    }
-
     private fun showError(message: String) {
         errorText.text = message
         errorText.visibility = View.VISIBLE
-    }
-
-    companion object {
-        private const val REQUEST_NOTIFICATIONS = 1
     }
 }

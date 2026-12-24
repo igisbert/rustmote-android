@@ -2,6 +2,7 @@ package com.rustmote.android
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -45,7 +46,7 @@ class ShareActivity : Activity() {
         collectItems()
         val labels = items.map { "${it.name}  (${formatSize(it.size)})" }
         findViewById<ListView>(R.id.fileList).adapter =
-            ArrayAdapter(this, android.R.layout.simple_list_item_1, labels)
+            ArrayAdapter(this, R.layout.share_item, labels)
 
         if (!Prefs.isPaired(this)) {
             statusText.text = "Primero abre Rustmote y empareja el PC."
@@ -151,12 +152,18 @@ class ShareActivity : Activity() {
     }
 
     private fun updateStatus(message: String) {
-        runOnUiThread { if (!isFinishing) statusText.text = message }
+        runOnUiThread {
+            if (!isFinishing) {
+                statusText.setTextColor(Color.parseColor("#F0F0F0"))
+                statusText.text = message
+            }
+        }
     }
 
     private fun fail(message: String) {
         runOnUiThread {
             if (!isFinishing) {
+                statusText.setTextColor(Color.parseColor("#FF9592"))
                 statusText.text = message
                 sendBtn.isEnabled = true
             }

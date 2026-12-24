@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Text input like the web UI: black fill, hairline border, radius 6;
+     accent border while focused. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/rm_bg" />
+            <stroke android:width="1dp" android:color="@color/rm_accent" />
+            <corners android:radius="6dp" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/rm_bg" />
+            <stroke android:width="1dp" android:color="@color/rm_line" />
+            <corners android:radius="6dp" />
+        </shape>
+    </item>
+</selector>
