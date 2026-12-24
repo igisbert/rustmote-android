@@ -680,7 +680,12 @@ class RustmoteService : Service() {
 
         /** Lets MainActivity/BootReceiver start the service uniformly. */
         fun start(context: Context) {
+            startWithAction(context, null)
+        }
+
+        fun startWithAction(context: Context, action: String?) {
             val intent = Intent(context, RustmoteService::class.java)
+            if (action != null) intent.action = action
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
             } else {

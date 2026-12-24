@@ -63,6 +63,24 @@ class MainActivity : Activity() {
             main.runOnUiThread { main.reloadFromErrorPage() }
         }
 
+        /**
+         * The web popup accepted the offer: hand the kept pending offer to
+         * the native service, which downloads it to MediaStore (WebView
+         * cannot materialize blob: downloads). False when nothing pending.
+         */
+        @JavascriptInterface
+        fun receivePendingOffer(): Boolean {
+            if (Prefs.pendingOffer(appContext) == null) return false
+            return try {
+                RustmoteService.startWithAction(
+                    appContext, RustmoteService.ACTION_DOWNLOAD_PENDING
+                )
+                true
+            } catch (e: Exception) {
+                false
+            }
+        }
+
         /** The web UI accepted or dismissed the offer: drop the kept copy. */
         @JavascriptInterface
         fun discardPendingOffer() {
