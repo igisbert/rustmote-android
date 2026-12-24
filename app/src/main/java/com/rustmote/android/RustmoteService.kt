@@ -89,7 +89,15 @@ class RustmoteService : Service() {
         if (!connectStarted) {
             connectStarted = true
             registerWifiCallback()
-            Thread { connectLoop() }.start()
+            Thread {
+                try {
+                    connectLoop()
+                } catch (e: Exception) {
+                    // Never let the connection thread kill the whole process
+                    // (the WebView remote must keep working on its own).
+                    updateNotification(waitingText())
+                }
+            }.start()
         }
         return START_STICKY
     }
