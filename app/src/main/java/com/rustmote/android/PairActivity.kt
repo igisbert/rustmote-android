@@ -11,6 +11,7 @@ import android.provider.Settings
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.Toast
 import android.widget.Switch
 import android.widget.TextView
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
@@ -50,6 +51,11 @@ class PairActivity : Activity() {
         batteryBtn = findViewById(R.id.batteryBtn)
         batteryHint = findViewById(R.id.batteryHint)
         batteryBtn.setOnClickListener { requestBatteryExemption() }
+        findViewById<Button>(R.id.cacheBtn).setOnClickListener {
+            Prefs.setClearWebCache(this, true)
+            Toast.makeText(this, "Se borrará la caché al abrir el mando", Toast.LENGTH_SHORT).show()
+            goMain()
+        }
         // No auto-receive switch here on purpose: that setting lives in the
         // web UI's Ajustes sheet and syncs into Prefs via the bridge.
     }

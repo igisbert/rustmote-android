@@ -61,6 +61,14 @@ object Prefs {
         prefs(context).edit().remove("pending_offer").apply()
     }
 
+    /** One-shot: next MainActivity load clears web caches before loading. */
+    fun clearWebCache(context: Context): Boolean =
+        prefs(context).getBoolean("clear_web_cache", false)
+
+    fun setClearWebCache(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean("clear_web_cache", value).apply()
+    }
+
     fun baseUrl(context: Context): String {
         val scheme = if (https(context)) "https" else "http"
         return "$scheme://${host(context)}:${port(context)}"

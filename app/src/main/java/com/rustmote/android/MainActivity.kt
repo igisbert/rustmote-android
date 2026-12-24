@@ -14,6 +14,8 @@ import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.ImageButton
@@ -24,10 +26,12 @@ class MainActivity : Activity() {
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var maxRefreshRate = 60f
     private var frameBoostActive = false
+    private var pendingCacheClear = false
 
     /** Bridge read by the web UI so it does not also download file offers. */
     class RustmoteNative(context: Context) {
         private val appContext = context.applicationContext
+        private val activityContext = context
 
         @JavascriptInterface
         fun autoReceive(): Boolean = Prefs.autoReceive(appContext)
@@ -35,6 +39,28 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun setAutoReceive(value: Boolean) {
             Prefs.setAutoReceive(appContext, value)
+        }
+
+        /** Error-page buttons (called from the local data: page). */
+        @JavascriptInterface
+        fun openSettings() {
+            val target = activityContext
+            if (target is Activity) {
+                target.runOnUiThread {
+                    target.startActivity(Intent(target, PairActivity::class.java))
+                }
+            } else {
+                target.startActivity(
+                    Intent(target, PairActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        }
+
+        @JavascriptInterface
+        fun retryLoad() {
+            val main = activityContext as? MainActivity ?: return
+            main.runOnUiThread { main.reloadFromErrorPage() }
         }
 
         /** The web UI accepted or dismissed the offer: drop the kept copy. */
@@ -70,7 +96,30 @@ class MainActivity : Activity() {
         webView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String) {
                 super.onPageFinished(view, url)
+                if (pendingCacheClear) {
+                    // Deep clear requested from native settings: drop the
+                    // service-worker caches, then reload fresh (the page
+                    // re-registers the SW and re-caches from the server).
+                    pendingCacheClear = false
+                    view.evaluateJavascript(DEEP_CLEAR_JS, null)
+                    return
+                }
                 dispatchPendingOffer(view)
+            }
+
+            // Only fires when there is no cached response to show (bad
+            // address, cache cleared...). With a cached shell the service
+            // worker answers the navigation, so this never runs and the
+            // app simply shows its UI with the connection failing inside.
+            override fun onReceivedError(
+                view: WebView,
+                request: WebResourceRequest,
+                error: WebResourceError
+            ) {
+                super.onReceivedError(view, request, error)
+                if (!request.isForMainFrame) return
+                if (request.url.toString().startsWith("data:")) return
+                showErrorPage(view, (error.description ?: "").toString())
             }
         }
         // Without this, <input type=file> clicks (the paperclip button in
@@ -139,6 +188,7 @@ class MainActivity : Activity() {
             startActivity(Intent(this, PairActivity::class.java))
         }
 
+        consumeCacheClearRequest()
         loadRemote()
         startServiceSafe()
         // Refresh the PC's display name for the share screen (background).
@@ -193,9 +243,55 @@ class MainActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (::webView.isInitialized && Prefs.isPaired(this)) {
+            consumeCacheClearRequest()
             loadRemote()
             startServiceSafe()
         }
+    }
+
+    /** "Borrar caché y recargar" in native settings arms this one-shot flag. */
+    private fun consumeCacheClearRequest() {
+        if (!Prefs.clearWebCache(this)) return
+        Prefs.setClearWebCache(this, false)
+        webView.clearCache(true)
+        pendingCacheClear = true
+    }
+
+    fun reloadFromErrorPage() {
+        if (Prefs.isPaired(this)) loadRemote()
+    }
+
+    /** Local stand-in for Chromium's own (unstylable) network-error page. */
+    private fun showErrorPage(view: WebView, description: String) {
+        val safeDescription = description
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+        val html = """
+            <!doctype html><html><head><meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <style>
+            body{margin:0;background:#000;color:#F0F0F0;font-family:sans-serif;
+            display:flex;min-height:100vh;align-items:center;justify-content:center;
+            text-align:center;padding:24px;box-sizing:border-box}
+            .wrap{max-width:420px}
+            h1{color:#fff;font-size:22px;margin:0 0 12px}
+            p{color:#A1A4A5;font-size:14px;line-height:1.5;margin:0 0 8px}
+            .code{font-family:monospace;font-size:12px;color:#6E727A}
+            button{display:block;width:100%;min-height:48px;margin:20px auto 0;
+            background:#0B0E14;border:1px solid #292D30;border-radius:6px;
+            color:#fff;font-size:15px}
+            button.secondary{background:transparent;border-color:transparent;color:#A1A4A5}
+            </style></head><body><div class="wrap">
+            <h1>Sin conexión con el PC</h1>
+            <p>Comprueba que la IP y el puerto son correctos, que el móvil está
+            en la misma WiFi y que Rustmote está abierto en el PC.</p>
+            <p class="code">$safeDescription</p>
+            <button onclick="window.RustmoteNative&&RustmoteNative.openSettings()">Ir a ajustes</button>
+            <button class="secondary" onclick="window.RustmoteNative&&RustmoteNative.retryLoad()">Reintentar</button>
+            </div></body></html>
+        """.trimIndent()
+        view.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
     }
 
     /**
@@ -238,5 +334,14 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQUEST_FILE_CHOOSER = 100
+
+        /** Unregisters the service worker, deletes its rustmote-* caches, reloads. */
+        private const val DEEP_CLEAR_JS =
+            "(async()=>{try{const rs=navigator.serviceWorker?" +
+                "await navigator.serviceWorker.getRegistrations():[];" +
+                "await Promise.all(rs.map(r=>r.unregister()));" +
+                "if(window.caches){const ks=await caches.keys();" +
+                "await Promise.all(ks.filter(k=>k.indexOf('rustmote')===0)" +
+                ".map(k=>caches.delete(k)));}}catch(e){}location.reload();})()"
     }
 }

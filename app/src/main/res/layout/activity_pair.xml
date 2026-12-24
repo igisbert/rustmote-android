@@ -152,6 +152,26 @@
             android:textSize="12sp" />
 
         <Button
+            android:id="@+id/cacheBtn"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:background="@drawable/bg_rm_button"
+            android:minHeight="48dp"
+            android:text="Borrar caché y recargar"
+            android:textAllCaps="false"
+            android:textColor="@color/rm_strong"
+            android:textSize="15sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="Úsalo si actualizas el servidor en Windows y la app sigue mostrando la versión anterior."
+            android:textColor="@color/rm_muted"
+            android:textSize="12sp" />
+
+        <Button
             android:id="@+id/saveBtn"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
