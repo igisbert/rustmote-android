@@ -36,6 +36,25 @@ object Prefs {
         prefs(context).edit().putBoolean("auto_receive", value).apply()
     }
 
+    fun notifRequested(context: Context): Boolean =
+        prefs(context).getBoolean("notif_requested", false)
+
+    fun setNotifRequested(context: Context) {
+        prefs(context).edit().putBoolean("notif_requested", true).apply()
+    }
+
+    /** Last file offer kept for the "Recibir todo" notification action (JSON). */
+    fun savePendingOffer(context: Context, json: String) {
+        prefs(context).edit().putString("pending_offer", json).apply()
+    }
+
+    fun pendingOffer(context: Context): String? =
+        prefs(context).getString("pending_offer", null)
+
+    fun clearPendingOffer(context: Context) {
+        prefs(context).edit().remove("pending_offer").apply()
+    }
+
     fun baseUrl(context: Context): String {
         val scheme = if (https(context)) "https" else "http"
         return "$scheme://${host(context)}:${port(context)}"

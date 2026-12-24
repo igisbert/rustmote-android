@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Rustmote" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#1F3B4D</item>
+        <item name="android:windowBackground">#FFFFFF</item>
+        <!-- Opt out of enforced edge-to-edge (Android 15+/target 35) so the
+             WebView content respects the status and navigation bars. -->
+        <item name="android:windowDecorFitsSystemWindows">true</item>
+    </style>
+</resources>

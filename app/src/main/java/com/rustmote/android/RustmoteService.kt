@@ -3,11 +3,13 @@ package com.rustmote.android
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -77,6 +79,11 @@ class RustmoteService : Service() {
                 NotificationManager.IMPORTANCE_LOW
             )
             notificationManager.createNotificationChannel(channel)
+            val offers = NotificationChannel(
+                OFFER_CHANNEL_ID, "Ofertas de archivos",
+                NotificationManager.IMPORTANCE_HIGH
+            )
+            notificationManager.createNotificationChannel(offers)
         }
     }
 
@@ -86,6 +93,19 @@ class RustmoteService : Service() {
             return START_NOT_STICKY
         }
         startForegroundWith(waitingText())
+        if (intent?.action == ACTION_DOWNLOAD_PENDING) {
+            try {
+                notificationManager.cancel(OFFER_NOTIFICATION_ID)
+            } catch (ignored: Exception) {
+            }
+            Prefs.pendingOffer(this)?.let { pending ->
+                Prefs.clearPendingOffer(this)
+                try {
+                    downloads.execute { downloadOffer(JSONObject(pending)) }
+                } catch (ignored: Exception) {
+                }
+            }
+        }
         if (!connectStarted) {
             connectStarted = true
             registerWifiCallback()
@@ -174,10 +194,15 @@ class RustmoteService : Service() {
                     when (message.optString("t")) {
                         "pong" -> lastPongAt = System.currentTimeMillis()
                         "file_offer" -> {
-                            // The web UI in the foreground handles offers when
-                            // auto_receive is off; here we only act when on.
+                            // Auto-receive on: download in the background.
+                            // Off: the visible web UI shows its popup; when it
+                            // is not visible we keep the offer and notify with
+                            // a "Recibir todo" action instead of losing it.
                             if (Prefs.autoReceive(this@RustmoteService)) {
+                                Prefs.clearPendingOffer(this@RustmoteService)
                                 downloads.execute { downloadOffer(message) }
+                            } else if (!webViewVisible) {
+                                notifyOffer(message)
                             }
                         }
                     }
@@ -456,6 +481,7 @@ class RustmoteService : Service() {
             .setSmallIcon(R.drawable.ic_stat_rustmote)
             .setContentTitle("Rustmote")
             .setContentText(text)
+            .setContentIntent(openAppPendingIntent(OPEN_APP_REQUEST_CODE))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .apply {
@@ -472,6 +498,72 @@ class RustmoteService : Service() {
         }
     }
 
+    private fun openAppPendingIntent(requestCode: Int): PendingIntent {
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        return PendingIntent.getActivity(
+            this, requestCode, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    /** Offer arrived while the web UI was not visible: keep it and notify. */
+    private fun notifyOffer(offer: JSONObject) {
+        try {
+            Prefs.savePendingOffer(this, offer.toString())
+            val files = offer.optJSONArray("files")
+            val count = files?.length() ?: 0
+            val names = mutableListOf<String>()
+            if (files != null) {
+                for (i in 0 until files.length()) {
+                    val name = files.optJSONObject(i)?.optString("name").orEmpty()
+                    if (name.isNotBlank()) names += name
+                }
+            }
+            val from = offer.optString("from").trim().ifBlank { "Tu ordenador" }
+            val text = if (count == 1) {
+                "$from quiere enviarte 1 archivo"
+            } else {
+                "$from quiere enviarte $count archivos"
+            }
+            val downloadIntent = PendingIntent.getService(
+                this, DOWNLOAD_REQUEST_CODE,
+                Intent(this, RustmoteService::class.java).setAction(ACTION_DOWNLOAD_PENDING),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(this, OFFER_CHANNEL_ID)
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(this)
+            }
+            @Suppress("DEPRECATION")
+            val notification = builder
+                .setSmallIcon(R.drawable.ic_stat_rustmote)
+                .setContentTitle("Rustmote")
+                .setContentText(text)
+                .setStyle(
+                    Notification.BigTextStyle().bigText(
+                        if (names.isEmpty()) text else text + "\n" + names.joinToString("\n")
+                    )
+                )
+                .setContentIntent(openAppPendingIntent(OPEN_APP_REQUEST_CODE))
+                .addAction(
+                    Notification.Action.Builder(
+                        Icon.createWithResource(this, R.drawable.ic_stat_rustmote),
+                        "Recibir todo",
+                        downloadIntent
+                    ).build()
+                )
+                .setAutoCancel(true)
+                .build()
+            notificationManager.notify(OFFER_NOTIFICATION_ID, notification)
+        } catch (ignored: Exception) {
+        }
+    }
+
     private fun updateNotificationProgress(text: String, percent: Int) {
         if (destroyed) return
         try {
@@ -483,6 +575,16 @@ class RustmoteService : Service() {
     companion object {
         private const val CHANNEL_ID = "rustmote"
         private const val NOTIFICATION_ID = 1001
+        private const val OFFER_CHANNEL_ID = "file_offers"
+        private const val OFFER_NOTIFICATION_ID = 1002
+        private const val OPEN_APP_REQUEST_CODE = 3001
+        private const val DOWNLOAD_REQUEST_CODE = 3002
+        const val ACTION_DOWNLOAD_PENDING = "com.rustmote.android.ACTION_DOWNLOAD_PENDING"
+
+        /** True while MainActivity (the WebView) is started; the web popup
+         *  owns file offers then, so the service must not also notify. */
+        @Volatile
+        var webViewVisible = false
 
         /** Mirror of the PC sanitizer: last segment only, no controls/reserved chars. */
         fun sanitize(raw: String): String? {
