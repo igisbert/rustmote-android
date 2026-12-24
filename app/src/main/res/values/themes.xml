@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Rustmote" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#1F3B4D</item>
+        <item name="android:windowBackground">#FFFFFF</item>
+    </style>
+</resources>

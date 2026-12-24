@@ -1,0 +1,503 @@
+package com.rustmote.android
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.provider.MediaStore
+import android.webkit.MimeTypeMap
+import okhttp3.Call
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.OutputStream
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/**
+ * Permanent WebSocket while on WiFi (foreground service). On mobile data it
+ * stays completely idle: no scans, no retries until a WiFi network appears.
+ */
+class RustmoteService : Service() {
+
+    @Volatile private var destroyed = false
+    @Volatile private var wifiAvailable = false
+    @Volatile private var socketClosed = true
+    @Volatile private var lastPongAt = 0L
+    @Volatile private var socket: WebSocket? = null
+    @Volatile private var currentCall: Call? = null
+
+    private var callback: ConnectivityManager.NetworkCallback? = null
+    private var connectStarted = false
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val downloads = Executors.newSingleThreadExecutor()
+    private val notificationManager: NotificationManager
+        get() = getSystemService(NotificationManager::class.java)
+
+    private val wsClient = OkHttpClient.Builder()
+        .pingInterval(60, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .build()
+
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.SECONDS)
+        .build()
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID, getString(R.string.channel_name),
+                NotificationManager.IMPORTANCE_LOW
+            )
+            notificationManager.createNotificationChannel(channel)
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!Prefs.isPaired(this)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        startForegroundWith(waitingText())
+        if (!connectStarted) {
+            connectStarted = true
+            registerWifiCallback()
+            Thread { connectLoop() }.start()
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        destroyed = true
+        wifiAvailable = false
+        socket?.cancel()
+        currentCall?.cancel()
+        downloads.shutdownNow()
+        callback?.let {
+            try {
+                getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it)
+            } catch (ignored: Exception) {
+            }
+        }
+        super.onDestroy()
+    }
+
+    // ── WiFi gating ──
+
+    private fun registerWifiCallback() {
+        val manager = getSystemService(ConnectivityManager::class.java)
+        val request = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .build()
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                wifiAvailable = true
+            }
+
+            override fun onLost(network: Network) {
+                wifiAvailable = false
+                socket?.cancel()
+                currentCall?.cancel()
+            }
+        }
+        callback = cb
+        try {
+            manager.registerNetworkCallback(request, cb)
+        } catch (e: Exception) {
+            // No network callback available; loop stays idle.
+        }
+    }
+
+    // ── Connection loop: backoff 2s → 60s, only while WiFi is present ──
+
+    private fun connectLoop() {
+        var backoffMs = 2_000L
+        while (!destroyed) {
+            if (!Prefs.isPaired(this) || !wifiAvailable) {
+                sleepQuiet(500)
+                continue
+            }
+            socketClosed = false
+            lastPongAt = System.currentTimeMillis()
+            val wsUrl = Prefs.baseUrl(this)
+                .replaceFirst("https://", "wss://")
+                .replaceFirst("http://", "ws://") + "/ws?t=${Uri.encode(Prefs.token(this))}"
+            val request = Request.Builder().url(wsUrl).build()
+            val listener = object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    lastPongAt = System.currentTimeMillis()
+                    backoffMs = 2_000L
+                    updateNotification("Conectado a ${Prefs.host(this@RustmoteService)}")
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    val message = try {
+                        JSONObject(text)
+                    } catch (e: Exception) {
+                        return
+                    }
+                    when (message.optString("t")) {
+                        "pong" -> lastPongAt = System.currentTimeMillis()
+                        "file_offer" -> {
+                            // The web UI in the foreground handles offers when
+                            // auto_receive is off; here we only act when on.
+                            if (Prefs.autoReceive(this@RustmoteService)) {
+                                downloads.execute { downloadOffer(message) }
+                            }
+                        }
+                    }
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(code, reason)
+                    socketClosed = true
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    socketClosed = true
+                }
+
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    socketClosed = true
+                }
+            }
+            socket = wsClient.newWebSocket(request, listener)
+
+            var sincePingMs = 0L
+            while (!destroyed && wifiAvailable && !socketClosed) {
+                sleepQuiet(250)
+                sincePingMs += 250
+                if (sincePingMs >= 60_000) {
+                    sincePingMs = 0
+                    if (System.currentTimeMillis() - lastPongAt > 90_000) {
+                        socket?.cancel()
+                        break
+                    }
+                    socket?.send("{\"t\":\"ping\"}")
+                }
+            }
+            socket?.cancel()
+            socket = null
+
+            if (!destroyed && wifiAvailable && Prefs.isPaired(this)) {
+                updateNotification(waitingText())
+                sleepQuiet(backoffMs)
+                backoffMs = (backoffMs * 2).coerceAtMost(60_000L)
+            }
+        }
+    }
+
+    private fun sleepQuiet(ms: Long) {
+        try {
+            Thread.sleep(ms)
+        } catch (ignored: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+    }
+
+    // ── Downloads (PC → phone): everything to Downloads/Rustmote ──
+
+    private fun downloadOffer(offer: JSONObject) {
+        val id = offer.optString("id")
+        val files: JSONArray = offer.optJSONArray("files") ?: return
+        if (id.isBlank() || files.length() == 0) return
+
+        val totalBytes = (0 until files.length()).sumOf { i ->
+            files.optJSONObject(i)?.optLong("size", 0L) ?: 0L
+        }
+        var receivedBytes = 0L
+        var failed = 0
+        var lastProgressAt = 0L
+
+        for (i in 0 until files.length()) {
+            val file = files.optJSONObject(i) ?: continue
+            val index = file.optInt("index", i)
+            val name = sanitize(file.optString("name"))
+            if (name == null) {
+                failed++
+                continue
+            }
+            updateNotificationProgress(
+                "Recibiendo ${i + 1}/${files.length()}: $name",
+                if (totalBytes > 0) (receivedBytes * 100 / totalBytes).toInt() else -1
+            )
+            val ok = downloadOne(id, index, name) { written ->
+                receivedBytes += written
+                val now = System.currentTimeMillis()
+                if (now - lastProgressAt >= 1_000) {
+                    lastProgressAt = now
+                    updateNotificationProgress(
+                        "Recibiendo ${i + 1}/${files.length()}: $name",
+                        if (totalBytes > 0) (receivedBytes * 100 / totalBytes).toInt() else -1
+                    )
+                }
+            }
+            if (!ok) failed++
+        }
+
+        val done = files.length() - failed
+        updateNotification(
+            if (failed == 0) "Recibidos $done archivo(s) ✓"
+            else "Error al recibir ($failed de ${files.length()})"
+        )
+        mainHandler.postDelayed({ updateNotification(waitingText()) }, 4_000)
+    }
+
+    private fun downloadOne(
+        sessionId: String, index: Int, name: String, onProgress: (Long) -> Unit
+    ): Boolean {
+        val base = Prefs.baseUrl(this).toHttpUrlOrNull() ?: return false
+        val url = base.newBuilder()
+            .addPathSegments("api/files/$sessionId/$index")
+            .addQueryParameter("t", Prefs.token(this))
+            .build()
+            .toString()
+        val call = httpClient.newCall(Request.Builder().url(url).get().build())
+        currentCall = call
+        var pendingUri: Uri? = null
+        var targetFile: File? = null
+        var success = false
+        try {
+            call.execute().use { response ->
+                if (!response.isSuccessful) return false
+                val body = response.body ?: return false
+                val mime = mimeFromName(name)
+                val dest = createDest(name, mime)
+                pendingUri = dest.first
+                targetFile = dest.second
+                val out: OutputStream = when {
+                    pendingUri != null ->
+                        contentResolver.openOutputStream(pendingUri!!)
+                            ?: throw IOException("MediaStore sin salida")
+                    targetFile != null -> FileOutputStream(targetFile!!)
+                    else -> throw IOException("Sin destino")
+                }
+                out.use { output ->
+                    body.byteStream().use { input ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            output.write(buffer, 0, read)
+                            onProgress(read.toLong())
+                        }
+                        output.flush()
+                    }
+                }
+                success = true
+            }
+        } catch (e: Exception) {
+            success = false
+        } finally {
+            currentCall = null
+        }
+        finishDest(pendingUri, targetFile, success)
+        return success
+    }
+
+    /** Returns (MediaStore uri, file) — exactly one non-null. Requires API 29+ for Downloads. */
+    private fun createDest(name: String, mime: String): Pair<Uri?, File?> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val collection =
+                MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, uniqueDisplayName(collection, name))
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(
+                    MediaStore.MediaColumns.RELATIVE_PATH,
+                    "${Environment.DIRECTORY_DOWNLOADS}/Rustmote"
+                )
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = contentResolver.insert(collection, values)
+                ?: throw IOException("MediaStore rechazó la inserción")
+            return uri to null
+        }
+        // API 26–28 fallback: app-private Downloads dir (no permission needed).
+        val dir = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "Rustmote")
+        dir.mkdirs()
+        val file = File(dir, uniqueFileName(dir, name))
+        return null to file
+    }
+
+    private fun finishDest(uri: Uri?, file: File?, success: Boolean) {
+        if (uri != null) {
+            if (success) {
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+                try {
+                    contentResolver.update(uri, values, null, null)
+                } catch (ignored: Exception) {
+                }
+            } else {
+                try {
+                    contentResolver.delete(uri, null, null)
+                } catch (ignored: Exception) {
+                }
+            }
+        } else if (file != null && !success) {
+            file.delete()
+        }
+    }
+
+    private fun uniqueDisplayName(collection: Uri, name: String): String {
+        val (stem, ext) = splitName(name)
+        var candidate = name
+        var n = 1
+        while (displayNameExists(collection, candidate)) {
+            candidate = if (ext.isEmpty()) "$stem ($n)" else "$stem ($n).$ext"
+            n++
+        }
+        return candidate
+    }
+
+    private fun displayNameExists(collection: Uri, name: String): Boolean {
+        return try {
+            contentResolver.query(
+                collection,
+                arrayOf(MediaStore.MediaColumns._ID),
+                "${MediaStore.MediaColumns.DISPLAY_NAME}=?",
+                arrayOf(name), null
+            )?.use { it.moveToFirst() } ?: false
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private fun uniqueFileName(dir: File, name: String): String {
+        val (stem, ext) = splitName(name)
+        var candidate = name
+        var n = 1
+        while (File(dir, candidate).exists()) {
+            candidate = if (ext.isEmpty()) "$stem ($n)" else "$stem ($n).$ext"
+            n++
+        }
+        return candidate
+    }
+
+    private fun splitName(name: String): Pair<String, String> {
+        val split = name.rsplit('.', limit = 2)
+        return if (split.size == 2 && split[0].isNotEmpty()) {
+            split[0] to split[1]
+        } else {
+            name to ""
+        }
+    }
+
+    // ── Notifications ──
+
+    private fun waitingText(): String =
+        if (wifiAvailable) "Esperando al PC" else "Esperando al PC (sin WiFi)"
+
+    private fun startForegroundWith(text: String) {
+        val notification = buildNotification(text, -1)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID, notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (e: Exception) {
+            // Type not allowed on this build: plain FGS start.
+            try {
+                startForeground(NOTIFICATION_ID, notification)
+            } catch (ignored: Exception) {
+            }
+        }
+    }
+
+    private fun buildNotification(text: String, percent: Int): Notification {
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        return builder
+            .setSmallIcon(R.drawable.ic_stat_rustmote)
+            .setContentTitle("Rustmote")
+            .setContentText(text)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .apply {
+                if (percent >= 0) setProgress(100, percent.coerceIn(0, 100), false)
+            }
+            .build()
+    }
+
+    private fun updateNotification(text: String) {
+        if (destroyed) return
+        try {
+            notificationManager.notify(NOTIFICATION_ID, buildNotification(text, -1))
+        } catch (ignored: Exception) {
+        }
+    }
+
+    private fun updateNotificationProgress(text: String, percent: Int) {
+        if (destroyed) return
+        try {
+            notificationManager.notify(NOTIFICATION_ID, buildNotification(text, percent))
+        } catch (ignored: Exception) {
+        }
+    }
+
+    companion object {
+        private const val CHANNEL_ID = "rustmote"
+        private const val NOTIFICATION_ID = 1001
+
+        /** Mirror of the PC sanitizer: last segment only, no controls/reserved chars. */
+        fun sanitize(raw: String): String? {
+            val name = raw.trim().replace('\\', '/').substringAfterLast('/').trim()
+            if (name.isEmpty() || name == "." || name == "..") return null
+            if (name.any { it.isISOControl() || it in "<>:\"|?*" }) return null
+            return name
+        }
+
+        fun mimeFromName(name: String): String {
+            val ext = name.substringAfterLast('.', "").lowercase()
+            return MimeTypeMap.getSingleton()
+                .getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+        }
+
+        /** Lets MainActivity/BootReceiver start the service uniformly. */
+        fun start(context: Context) {
+            val intent = Intent(context, RustmoteService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+    }
+}

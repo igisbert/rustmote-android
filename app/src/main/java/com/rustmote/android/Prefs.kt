@@ -1,0 +1,43 @@
+package com.rustmote.android
+
+import android.content.Context
+
+/** Pairing kept in private SharedPreferences; the token never leaves the app. */
+object Prefs {
+    private const val NAME = "rustmote"
+
+    private fun prefs(context: Context) =
+        context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+
+    fun host(context: Context): String = prefs(context).getString("host", "") ?: ""
+
+    fun port(context: Context): Int = prefs(context).getInt("port", 48173)
+
+    fun https(context: Context): Boolean = prefs(context).getBoolean("https", false)
+
+    fun token(context: Context): String = prefs(context).getString("token", "") ?: ""
+
+    fun autoReceive(context: Context): Boolean =
+        prefs(context).getBoolean("auto_receive", false)
+
+    fun isPaired(context: Context): Boolean =
+        host(context).isNotBlank() && token(context).isNotBlank()
+
+    fun savePair(context: Context, host: String, port: Int, https: Boolean, token: String) {
+        prefs(context).edit()
+            .putString("host", host.trim())
+            .putInt("port", port)
+            .putBoolean("https", https)
+            .putString("token", token.trim())
+            .apply()
+    }
+
+    fun setAutoReceive(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean("auto_receive", value).apply()
+    }
+
+    fun baseUrl(context: Context): String {
+        val scheme = if (https(context)) "https" else "http"
+        return "$scheme://${host(context)}:${port(context)}"
+    }
+}

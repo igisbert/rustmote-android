@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v1: HTTP en LAN (cleartext) + HTTPS validando normal, confiando además
+     en CAs instaladas por el usuario (la CA de Rustmote del PC). Si la CA no
+     está instalada, https:// no conectará y habrá que emparejar por http. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
