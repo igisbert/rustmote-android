@@ -339,7 +339,7 @@ class MainActivity : Activity() {
             val list = webView.copyBackForwardList()
             val prevIndex = list.currentIndex - 1
             val prevUrl = if (prevIndex >= 0) {
-                list.getItemAt(prevIndex)?.url.orEmpty()
+                list.getItemAtIndex(prevIndex)?.url.orEmpty()
             } else {
                 ""
             }
