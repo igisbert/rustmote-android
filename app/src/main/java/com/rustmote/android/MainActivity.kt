@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -19,10 +21,12 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.ImageButton
+import android.widget.ProgressBar
 
 class MainActivity : Activity() {
 
     private lateinit var webView: WebView
+    private lateinit var loadSpinner: ProgressBar
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var maxRefreshRate = 60f
     private var frameBoostActive = false
@@ -104,6 +108,10 @@ class MainActivity : Activity() {
         setContentView(R.layout.activity_main)
         findViewById<android.view.View>(R.id.mainRoot).applySystemBarsPadding()
         webView = findViewById(R.id.webView)
+        loadSpinner = findViewById(R.id.loadSpinner)
+        // The web UI is black: avoid a white flash while the first frame
+        // (or a cached shell) is still on its way.
+        webView.setBackgroundColor(Color.BLACK)
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -112,6 +120,11 @@ class MainActivity : Activity() {
         // Default client: same-view navigation, and SSL errors cancel
         // (onReceivedSslError is intentionally not overridden).
         webView.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                loadSpinner.visibility = View.VISIBLE
+            }
+
             override fun onPageFinished(view: WebView, url: String) {
                 super.onPageFinished(view, url)
                 if (pendingCacheClear) {
@@ -122,6 +135,7 @@ class MainActivity : Activity() {
                     view.evaluateJavascript(DEEP_CLEAR_JS, null)
                     return
                 }
+                loadSpinner.visibility = View.GONE
                 // A fresh successful load of the remote root drops any
                 // error/failed entries from history, so Back cannot land
                 // on a blank failed navigation.
@@ -289,6 +303,7 @@ class MainActivity : Activity() {
 
     /** Local stand-in for Chromium's own (unstylable) network-error page. */
     private fun showErrorPage(view: WebView, description: String) {
+        loadSpinner.visibility = View.GONE
         val safeDescription = description
             .replace("&", "&amp;")
             .replace("<", "&lt;")
@@ -335,6 +350,7 @@ class MainActivity : Activity() {
     }
 
     private fun loadRemote() {
+        loadSpinner.visibility = View.VISIBLE
         val url = "${Prefs.baseUrl(this)}/?t=${Uri.encode(Prefs.token(this))}"
         webView.loadUrl(url)
     }

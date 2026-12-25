@@ -9,6 +9,14 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
+    <ProgressBar
+        android:id="@+id/loadSpinner"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_gravity="center"
+        android:indeterminateTint="@color/rm_accent"
+        android:visibility="gone" />
+
     <!-- Native app-settings gear, sitting right of the web UI's own
          settings button in the top bar: 72dp = 16 padding + 48 web button
          + 8 gap; 9dp top aligns with the web header row (64px tall,
