@@ -275,8 +275,9 @@ class RustmoteService : Service() {
                 }
                 continue
             }
+            // Keep the http/https scheme here: HttpUrl.Builder rejects
+            // ws/wss, and newWebSocket upgrades an http(s) request anyway.
             val wsUrl = baseHttp.newBuilder()
-                .scheme(if (baseHttp.scheme == "https") "wss" else "ws")
                 .addPathSegment("ws")
                 .addQueryParameter("t", Prefs.token(this))
                 .build()
