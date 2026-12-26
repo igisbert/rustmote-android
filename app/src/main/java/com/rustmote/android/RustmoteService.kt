@@ -394,6 +394,8 @@ class RustmoteService : Service() {
         var receivedBytes = 0L
         var failed = 0
         var lastProgressAt = 0L
+        var firstOpenUri: Uri? = null
+        var firstOpenMime: String? = null
 
         for (i in 0 until files.length()) {
             val file = files.optJSONObject(i) ?: continue
@@ -407,7 +409,7 @@ class RustmoteService : Service() {
                 "Recibiendo ${i + 1}/${files.length()}: $name",
                 if (totalBytes > 0) (receivedBytes * 100 / totalBytes).toInt() else -1
             )
-            val ok = downloadOne(id, index, name) { written ->
+            val result = downloadOne(id, index, name) { written ->
                 receivedBytes += written
                 val now = System.currentTimeMillis()
                 if (now - lastProgressAt >= 1_000) {
@@ -418,7 +420,12 @@ class RustmoteService : Service() {
                     )
                 }
             }
-            if (!ok) failed++
+            if (!result.success) {
+                failed++
+            } else if (firstOpenUri == null && result.uri != null) {
+                firstOpenUri = result.uri
+                firstOpenMime = mimeFromName(name)
+            }
         }
 
         val done = files.length() - failed
@@ -428,7 +435,7 @@ class RustmoteService : Service() {
         )
         // Audible arrival notice on the HIGH-importance offers channel; the
         // persistent (MIN) notification above is silent by design.
-        notifyReceived(done, files.length(), failed)
+        notifyReceived(done, files.length(), failed, firstOpenUri, firstOpenMime)
         mainHandler.postDelayed({
             updateNotification(
                 if (!socketClosed) "Conectado a ${Prefs.host(this)}" else waitingText()
@@ -436,10 +443,13 @@ class RustmoteService : Service() {
         }, 4_000)
     }
 
+    private data class DownloadResult(val success: Boolean, val uri: Uri?)
+
     private fun downloadOne(
         sessionId: String, index: Int, name: String, onProgress: (Long) -> Unit
-    ): Boolean {
-        val base = Prefs.baseUrl(this).toHttpUrlOrNull() ?: return false
+    ): DownloadResult {
+        val base = Prefs.baseUrl(this).toHttpUrlOrNull()
+            ?: return DownloadResult(false, null)
         val url = base.newBuilder()
             .addPathSegments("api/files/$sessionId/$index")
             .addQueryParameter("t", Prefs.token(this))
@@ -452,8 +462,8 @@ class RustmoteService : Service() {
         var success = false
         try {
             call.execute().use { response ->
-                if (!response.isSuccessful) return false
-                val body = response.body ?: return false
+                if (!response.isSuccessful) return DownloadResult(false, null)
+                val body = response.body ?: return DownloadResult(false, null)
                 val mime = mimeFromName(name)
                 val dest = createDest(name, mime)
                 pendingUri = dest.first
@@ -485,7 +495,7 @@ class RustmoteService : Service() {
             currentCall = null
         }
         finishDest(pendingUri, targetFile, success)
-        return success
+        return DownloadResult(success, if (success) pendingUri else null)
     }
 
     /** Returns (MediaStore uri, file) — exactly one non-null. Requires API 29+ for Downloads. */
@@ -699,8 +709,18 @@ class RustmoteService : Service() {
         }
     }
 
-    /** Completion notice the user actually hears (HIGH channel, auto-cancel). */
-    private fun notifyReceived(done: Int, total: Int, failed: Int) {
+    /**
+     * Completion notice the user actually hears (HIGH channel, auto-cancel).
+     * Body tap opens the first received file when we have a viewable
+     * content URI for it; an "Abrir app" action stays as the alternative.
+     */
+    private fun notifyReceived(
+        done: Int,
+        total: Int,
+        failed: Int,
+        openUri: Uri?,
+        openMime: String?
+    ) {
         try {
             val text = if (failed == 0) {
                 "Recibidos $done archivo(s) ✓"
@@ -713,11 +733,36 @@ class RustmoteService : Service() {
                 @Suppress("DEPRECATION")
                 Notification.Builder(this)
             }
+            val canOpenFile = failed == 0 && openUri != null &&
+                !openMime.isNullOrBlank() && openMime != "application/octet-stream"
+            if (canOpenFile) {
+                val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(openUri, openMime)
+                    addCategory(Intent.CATEGORY_DEFAULT)
+                    addFlags(
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_ACTIVITY_NEW_TASK
+                    )
+                }
+                val viewPendingIntent = PendingIntent.getActivity(
+                    this, VIEW_FILE_REQUEST_CODE, viewIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                builder.setContentIntent(viewPendingIntent)
+                builder.addAction(
+                    Notification.Action.Builder(
+                        Icon.createWithResource(this, R.drawable.ic_stat_rustmote),
+                        "Abrir app",
+                        openAppPendingIntent(OPEN_APP_REQUEST_CODE)
+                    ).build()
+                )
+            } else {
+                builder.setContentIntent(openAppPendingIntent(OPEN_APP_REQUEST_CODE))
+            }
             val notification = builder
                 .setSmallIcon(R.drawable.ic_stat_rustmote)
                 .setContentTitle("Rustmote")
                 .setContentText(text)
-                .setContentIntent(openAppPendingIntent(OPEN_APP_REQUEST_CODE))
                 .setAutoCancel(true)
                 .build()
             notificationManager.notify(OFFER_NOTIFICATION_ID, notification)
@@ -740,6 +785,7 @@ class RustmoteService : Service() {
         const val OFFER_NOTIFICATION_ID = 1002
         private const val OPEN_APP_REQUEST_CODE = 3001
         private const val DOWNLOAD_REQUEST_CODE = 3002
+        private const val VIEW_FILE_REQUEST_CODE = 3003
         const val ACTION_DOWNLOAD_PENDING = "com.rustmote.android.ACTION_DOWNLOAD_PENDING"
         const val ACTION_RECONNECT = "com.rustmote.android.ACTION_RECONNECT"
 
