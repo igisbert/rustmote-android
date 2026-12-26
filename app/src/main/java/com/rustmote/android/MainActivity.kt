@@ -122,7 +122,11 @@ class MainActivity : Activity() {
         webView.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
-                loadSpinner.visibility = View.VISIBLE
+                // Our own error page is a data: URL; never resurrect the
+                // spinner for it (its onPageFinished may not arrive).
+                if (!url.startsWith("data:")) {
+                    loadSpinner.visibility = View.VISIBLE
+                }
             }
 
             override fun onPageFinished(view: WebView, url: String) {
@@ -333,6 +337,9 @@ class MainActivity : Activity() {
             </div></body></html>
         """.trimIndent()
         view.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+        // Hide again after the data: navigation starts: callback order for
+        // loads issued from onReceivedError is not guaranteed.
+        view.post { loadSpinner.visibility = View.GONE }
     }
 
     /**
