@@ -33,6 +33,7 @@ class MainActivity : Activity() {
     private var maxRefreshRate = 60f
     private var frameBoostActive = false
     private var pendingCacheClear = false
+    private var showingErrorPage = false
 
     /** Bridge read by the web UI so it does not also download file offers. */
     class RustmoteNative(context: Context) {
@@ -124,9 +125,12 @@ class MainActivity : Activity() {
         webView.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
-                // Our own error page is a data: URL; never resurrect the
-                // spinner for it (its onPageFinished may not arrive).
-                if (!url.startsWith("data:")) {
+                // Never resurrect the spinner for our own error page: its
+                // start callback may report the original failing URL and
+                // its finish may never arrive. The showingErrorPage flag
+                // (set in showErrorPage, cleared in loadRemote) is the
+                // reliable signal, not the URL string.
+                if (!showingErrorPage && !url.startsWith("data:")) {
                     loadSpinner.visibility = View.VISIBLE
                 }
             }
@@ -142,6 +146,7 @@ class MainActivity : Activity() {
                     return
                 }
                 loadSpinner.visibility = View.GONE
+                if (showingErrorPage) return
                 // A fresh successful load of the remote root drops any
                 // error/failed entries from history, so Back cannot land
                 // on a blank failed navigation.
@@ -334,6 +339,7 @@ class MainActivity : Activity() {
 
     /** Local stand-in for Chromium's own (unstylable) network-error page. */
     private fun showErrorPage(view: WebView, description: String) {
+        showingErrorPage = true
         loadSpinner.visibility = View.GONE
         val safeDescription = description
             .replace("&", "&amp;")
@@ -364,9 +370,10 @@ class MainActivity : Activity() {
             </div></body></html>
         """.trimIndent()
         view.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
-        // Hide again after the data: navigation starts: callback order for
-        // loads issued from onReceivedError is not guaranteed.
+        // Hide again once the data: navigation has started/finished:
+        // callback order for loads issued from onReceivedError varies.
         view.post { loadSpinner.visibility = View.GONE }
+        view.postDelayed({ loadSpinner.visibility = View.GONE }, 300)
     }
 
     /**
@@ -385,6 +392,7 @@ class MainActivity : Activity() {
     }
 
     private fun loadRemote() {
+        showingErrorPage = false
         loadSpinner.visibility = View.VISIBLE
         val url = "${Prefs.baseUrl(this)}/?t=${Uri.encode(Prefs.token(this))}"
         webView.loadUrl(url)

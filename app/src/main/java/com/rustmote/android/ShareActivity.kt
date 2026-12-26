@@ -6,7 +6,9 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.ListView
@@ -20,6 +22,7 @@ import okhttp3.RequestBody
 import okio.BufferedSink
 import okio.source
 import java.io.IOException
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 class ShareActivity : Activity() {
@@ -50,9 +53,21 @@ class ShareActivity : Activity() {
         }
 
         collectItems()
-        val labels = items.map { "${it.name}  (${formatSize(it.size)})" }
         findViewById<ListView>(R.id.fileList).adapter =
-            ArrayAdapter(this, R.layout.share_item, labels)
+            object : ArrayAdapter<ShareItem>(this, R.layout.share_item, items.toList()) {
+                override fun getView(
+                    position: Int,
+                    convertView: View?,
+                    parent: ViewGroup
+                ): View {
+                    val row = convertView ?: LayoutInflater.from(this@ShareActivity)
+                        .inflate(R.layout.share_item, parent, false)
+                    val item = getItem(position)!!
+                    row.findViewById<TextView>(R.id.nameText).text = item.name
+                    row.findViewById<TextView>(R.id.sizeText).text = formatSize(item.size)
+                    return row
+                }
+            }
 
         if (!Prefs.isPaired(this)) {
             statusText.text = "Primero abre Rustmote y empareja el PC."
@@ -199,7 +214,7 @@ class ShareActivity : Activity() {
     private fun updateStatus(message: String) {
         runOnUiThread {
             if (!isFinishing) {
-                statusText.setTextColor(Color.parseColor("#F0F0F0"))
+                statusText.setTextColor(Color.parseColor("#A1A4A5"))
                 statusText.text = message
             }
         }
@@ -216,9 +231,11 @@ class ShareActivity : Activity() {
     }
 
     private fun formatSize(size: Long): String = when {
-        size < 0 -> "tamaño desconocido"
-        size >= 1_000_000_000 -> "${size / 1_000_000_000.0} GB"
-        size >= 1_000_000 -> "${size / 1_000_000.0} MB"
+        size < 0 -> "Tamaño desconocido"
+        size >= 1_000_000_000 ->
+            String.format(Locale.US, "%.1f GB", size / 1_000_000_000.0)
+        size >= 1_000_000 ->
+            String.format(Locale.US, "%.1f MB", size / 1_000_000.0)
         size >= 1_000 -> "${size / 1_000} KB"
         else -> "$size B"
     }

@@ -13,7 +13,7 @@
         android:layout_height="wrap_content"
         android:text="Enviar al PC"
         android:textColor="@color/rm_strong"
-        android:textSize="20sp"
+        android:textSize="24sp"
         android:textStyle="bold" />
 
     <TextView
@@ -21,28 +21,29 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
-        android:textColor="@color/rm_text"
+        android:textColor="@color/rm_muted"
         android:textSize="14sp" />
 
     <ListView
         android:id="@+id/fileList"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="12dp"
+        android:layout_marginTop="16dp"
         android:layout_weight="1"
-        android:divider="@color/rm_line"
-        android:dividerHeight="1dp" />
+        android:divider="@android:color/transparent"
+        android:dividerHeight="0dp" />
 
     <Button
         android:id="@+id/sendBtn"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:background="@drawable/bg_rm_button"
-        android:minHeight="48dp"
+        android:layout_marginTop="16dp"
+        android:background="@drawable/bg_rm_button_primary"
+        android:minHeight="64dp"
         android:text="Enviar"
         android:textAllCaps="false"
-        android:textColor="@color/rm_strong"
-        android:textSize="15sp" />
+        android:textColor="@color/rm_button_primary_text"
+        android:textSize="17sp"
+        android:textStyle="bold" />
 
 </LinearLayout>
