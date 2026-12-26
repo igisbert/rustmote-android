@@ -71,6 +71,12 @@ object Prefs {
 
     fun baseUrl(context: Context): String {
         val scheme = if (https(context)) "https" else "http"
-        return "$scheme://${host(context)}:${port(context)}"
+        val rawHost = host(context)
+        val hostPart = if (rawHost.contains(':') && !rawHost.startsWith("[")) {
+            "[$rawHost]"
+        } else {
+            rawHost
+        }
+        return "$scheme://$hostPart:${port(context)}"
     }
 }

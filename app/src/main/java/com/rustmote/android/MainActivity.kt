@@ -22,6 +22,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.ImageButton
 import android.widget.ProgressBar
+import org.json.JSONObject
+import java.lang.ref.WeakReference
 
 class MainActivity : Activity() {
 
@@ -35,7 +37,7 @@ class MainActivity : Activity() {
     /** Bridge read by the web UI so it does not also download file offers. */
     class RustmoteNative(context: Context) {
         private val appContext = context.applicationContext
-        private val activityContext = context
+        private val activityRef = WeakReference<Activity?>(context as? Activity)
 
         @JavascriptInterface
         fun autoReceive(): Boolean = Prefs.autoReceive(appContext)
@@ -48,7 +50,7 @@ class MainActivity : Activity() {
         /** Error-page buttons (called from the local data: page). */
         @JavascriptInterface
         fun openSettings() {
-            val target = activityContext
+            val target = activityRef.get() ?: return
             if (target is Activity) {
                 target.runOnUiThread {
                     target.startActivity(Intent(target, PairActivity::class.java))
@@ -63,7 +65,7 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun retryLoad() {
-            val main = activityContext as? MainActivity ?: return
+            val main = activityRef.get() as? MainActivity ?: return
             main.runOnUiThread { main.reloadFromErrorPage() }
         }
 
@@ -149,6 +151,31 @@ class MainActivity : Activity() {
                     view.clearHistory()
                 }
                 dispatchPendingOffer(view)
+            }
+
+            // Only the paired PC's origin (and our local error page) may
+            // load inside the WebView, where RustmoteNative is exposed.
+            // Everything else goes to the user's browser instead.
+            override fun shouldOverrideUrlLoading(
+                view: WebView,
+                request: WebResourceRequest
+            ): Boolean {
+                val url = request.url ?: return false
+                val scheme = url.scheme
+                if (scheme == "data" || scheme == "about") return false
+                val base = Uri.parse(Prefs.baseUrl(this@MainActivity))
+                fun effectivePort(uri: Uri): Int =
+                    if (uri.port != -1) uri.port else if (uri.scheme == "https") 443 else 80
+                if (scheme == base.scheme && url.host == base.host &&
+                    effectivePort(url) == effectivePort(base)
+                ) {
+                    return false
+                }
+                try {
+                    this@MainActivity.startActivity(Intent(Intent.ACTION_VIEW, url))
+                } catch (ignored: Exception) {
+                }
+                return true
             }
 
             // Only fires when there is no cached response to show (bad
@@ -350,8 +377,9 @@ class MainActivity : Activity() {
     private fun dispatchPendingOffer(view: WebView) {
         if (Prefs.autoReceive(this)) return
         val pending = Prefs.pendingOffer(this) ?: return
+        val quoted = JSONObject.quote(pending)
         view.evaluateJavascript(
-            "window.dispatchEvent(new CustomEvent('rustmote:file_offer',{detail:$pending}))",
+            "window.dispatchEvent(new CustomEvent('rustmote:file_offer',{detail:JSON.parse($quoted)}))",
             null
         )
     }
@@ -391,6 +419,16 @@ class MainActivity : Activity() {
         }
         // Keep the process (and the service) alive; do not finish().
         moveTaskToBack(true)
+    }
+
+    override fun onDestroy() {
+        if (::webView.isInitialized) {
+            webView.removeJavascriptInterface("RustmoteNative")
+            webView.destroy()
+        }
+        fileCallback?.onReceiveValue(null)
+        fileCallback = null
+        super.onDestroy()
     }
 
     companion object {

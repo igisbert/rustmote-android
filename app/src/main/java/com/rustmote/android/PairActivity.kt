@@ -121,6 +121,10 @@ class PairActivity : Activity() {
         }
         val https = scheme == "https"
         val port = if (uri.port != -1) uri.port else if (https) 443 else 80
+        if (port !in 1..65535 || !isValidHost(host)) {
+            showError("Este QR no es de Rustmote.")
+            return
+        }
         hostInput.setText(host)
         portInput.setText(port.toString())
         tokenInput.setText(token)
@@ -132,7 +136,7 @@ class PairActivity : Activity() {
         val host = hostInput.text.toString().trim()
         val port = portInput.text.toString().trim().toIntOrNull()
         val token = tokenInput.text.toString().trim()
-        if (host.isBlank() || token.isBlank() || port == null || port !in 1..65535) {
+        if (!isValidHost(host) || token.isBlank() || port == null || port !in 1..65535) {
             showError("Revisa el host, el puerto (1–65535) y el token.")
             return
         }
@@ -142,7 +146,43 @@ class PairActivity : Activity() {
     private fun save(host: String, port: Int, https: Boolean, token: String) {
         // Deliberately does not touch auto_receive: the web UI owns it.
         Prefs.savePair(this, host, port, https, token)
+        // Re-pairing must move the already-running service to the new PC.
+        try {
+            RustmoteService.startWithAction(this, RustmoteService.ACTION_RECONNECT)
+        } catch (ignored: Exception) {
+        }
         goMain()
+    }
+
+    /** Hostname, IPv4 or IPv6 literal — no schemes, paths or spaces. */
+    private fun isValidHost(host: String): Boolean {
+        if (host.isBlank() || host.any { it.isWhitespace() }) return false
+        if (host.contains("://") ||
+            host.any { it == '/' || it == '\\' || it == '?' || it == '#' || it == '@' }
+        ) {
+            return false
+        }
+        val bare = host.removeSurrounding("[", "]")
+        if (bare.contains(':')) {
+            // IPv6 literal, syntactic check only (no DNS).
+            val halves = bare.split("::")
+            if (halves.size > 2) return false
+            val groups = halves.flatMap { part ->
+                if (part.isEmpty()) emptyList() else part.split(":")
+            }
+            if (groups.any { it.isEmpty() || it.length > 4 ||
+                    !it.all { c -> c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F' } }
+            ) {
+                return false
+            }
+            return if (halves.size == 2) groups.size <= 7 else groups.size == 8
+        }
+        if (bare.length > 253) return false
+        return bare.split(".").all { label ->
+            label.length in 1..63 &&
+                label.all { it.isLetterOrDigit() || it == '-' } &&
+                !label.startsWith("-") && !label.endsWith("-")
+        }
     }
 
     private fun goMain() {

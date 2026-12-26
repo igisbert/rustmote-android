@@ -29,11 +29,12 @@ class ShareActivity : Activity() {
     private lateinit var statusText: TextView
     private lateinit var sendBtn: Button
     private val items = mutableListOf<ShareItem>()
+    private var skippedInvalid = 0
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(0, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
         .build()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -57,14 +58,20 @@ class ShareActivity : Activity() {
             statusText.text = "Primero abre Rustmote y empareja el PC."
             sendBtn.isEnabled = false
         } else if (items.isEmpty()) {
-            statusText.text = "Este contenido no trae archivos para enviar."
+            statusText.text = if (skippedInvalid > 0) {
+                "Este contenido no trae archivos válidos para enviar."
+            } else {
+                "Este contenido no trae archivos para enviar."
+            }
             sendBtn.isEnabled = false
         } else {
-            statusText.text = if (pcName.isNotBlank()) {
-                "${items.size} archivo(s) listos para enviar a $pcName."
-            } else {
-                "${items.size} archivo(s) listos para enviar al PC."
-            }
+            val destination = if (pcName.isNotBlank()) "a $pcName" else "al PC"
+            statusText.text = "${items.size} archivo(s) listos para enviar $destination." +
+                if (skippedInvalid > 0) {
+                    " ($skippedInvalid omitido(s) por no válido(s))."
+                } else {
+                    ""
+                }
         }
 
         sendBtn.setOnClickListener {
@@ -74,14 +81,37 @@ class ShareActivity : Activity() {
     }
 
     private fun collectItems() {
+        skippedInvalid = 0
         val uris: List<Uri> = when (intent?.action) {
             Intent.ACTION_SEND_MULTIPLE -> intent.getUris()
             else -> listOfNotNull(intent?.getSingleUri())
         }
         for (uri in uris) {
+            if (!isAllowedShareUri(uri)) {
+                skippedInvalid++
+                continue
+            }
             val (name, size) = describe(uri)
             items += ShareItem(uri, name, size)
         }
+    }
+
+    /**
+     * Only content:// URIs from other apps. This activity is exported, so
+     * never let a caller hand us file:// paths into our own private data
+     * (e.g. shared_prefs with the pairing token) to exfiltrate to the PC.
+     */
+    private fun isAllowedShareUri(uri: Uri): Boolean {
+        if (uri.scheme != "content") return false
+        if (uri.authority == packageName) return false
+        val path = uri.path ?: return false
+        if (path.contains("/shared_prefs/")) return false
+        val roots = listOfNotNull(
+            applicationInfo.dataDir,
+            filesDir.absolutePath,
+            cacheDir.absolutePath
+        )
+        return roots.none { root -> path == root || path.startsWith("$root/") }
     }
 
     @Suppress("DEPRECATION")
@@ -124,15 +154,20 @@ class ShareActivity : Activity() {
             .addQueryParameter("t", Prefs.token(this))
             .build()
 
-        for ((index, item) in items.withIndex()) {
-            updateStatus("Enviando ${index + 1}/${items.size}: ${item.name}")
+        // Snapshot: completed items are removed from `items` as we go, so
+        // a recreated activity cannot re-send what already arrived.
+        val snapshot = items.toList()
+        for ((index, item) in snapshot.withIndex()) {
+            updateStatus("Enviando ${index + 1}/${snapshot.size}: ${item.name}")
             try {
-                val input = contentResolver.openInputStream(item.uri)
-                    ?: throw IOException("No se pudo abrir ${item.name}")
                 val body = object : RequestBody() {
                     override fun contentType() = "application/octet-stream".toMediaTypeOrNull()
-                    override fun contentLength() = -1L // unknown/streaming (chunked)
+                    override fun contentLength(): Long =
+                        if (item.size >= 0) item.size else -1L
+                    override fun isOneShot(): Boolean = true
                     override fun writeTo(sink: BufferedSink) {
+                        val input = contentResolver.openInputStream(item.uri)
+                            ?: throw IOException("No se pudo abrir ${item.name}")
                         input.use { sink.writeAll(it.source()) }
                     }
                 }
@@ -146,8 +181,9 @@ class ShareActivity : Activity() {
                         throw IOException("HTTP ${response.code}")
                     }
                 }
+                items.remove(item)
             } catch (e: Exception) {
-                fail("Error al enviar «${item.name}» (${items.size} en total, " +
+                fail("Error al enviar «${item.name}» (${snapshot.size} en total, " +
                     "sin reintentos: vuelve a Compartir).")
                 return
             }

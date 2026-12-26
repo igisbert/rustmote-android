@@ -35,8 +35,11 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
+import java.util.Collections
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Permanent WebSocket while on WiFi (foreground service). On mobile data it
@@ -45,29 +48,59 @@ import java.util.concurrent.TimeUnit
 class RustmoteService : Service() {
 
     @Volatile private var destroyed = false
-    @Volatile private var wifiAvailable = false
+    private val stateLock = Object()
+    private val wifiNetworks: MutableSet<Network> =
+        Collections.synchronizedSet(mutableSetOf())
     @Volatile private var socketClosed = true
     @Volatile private var lastPongAt = 0L
+    @Volatile private var reconnectRequested = false
+    private val backoffMs = AtomicLong(2_000L)
     @Volatile private var socket: WebSocket? = null
     @Volatile private var currentCall: Call? = null
 
     private var callback: ConnectivityManager.NetworkCallback? = null
-    private var connectStarted = false
+    @Volatile private var connectStarted = false
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val downloads = Executors.newSingleThreadExecutor()
     private val notificationManager: NotificationManager
         get() = getSystemService(NotificationManager::class.java)
 
+    // Single keepalive: the app-level JSON ping in connectLoop (it also
+    // proves the server's message loop is alive). No OkHttp pingInterval.
     private val wsClient = OkHttpClient.Builder()
-        .pingInterval(60, TimeUnit.SECONDS)
         .connectTimeout(10, TimeUnit.SECONDS)
         .build()
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(0, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
         .build()
+
+    private fun hasWifi(): Boolean = wifiNetworks.isNotEmpty()
+
+    private fun signalStateChanged() {
+        synchronized(stateLock) { stateLock.notifyAll() }
+    }
+
+    private fun executeGuarded(task: () -> Unit) {
+        if (destroyed || downloads.isShutdown) return
+        try {
+            downloads.execute(task)
+        } catch (ignored: RejectedExecutionException) {
+        }
+    }
+
+    /** Interruptible-by-signal wait: returns early when state changes. */
+    private fun waitInterruptibly(ms: Long) {
+        if (ms <= 0) return
+        synchronized(stateLock) {
+            try {
+                stateLock.wait(ms)
+            } catch (ignored: InterruptedException) {
+            }
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -106,11 +139,13 @@ class RustmoteService : Service() {
             }
             Prefs.pendingOffer(this)?.let { pending ->
                 Prefs.clearPendingOffer(this)
-                try {
-                    downloads.execute { downloadOffer(JSONObject(pending)) }
-                } catch (ignored: Exception) {
-                }
+                executeGuarded { downloadOffer(JSONObject(pending)) }
             }
+        }
+        if (intent?.action == ACTION_RECONNECT) {
+            reconnectRequested = true
+            socket?.cancel()
+            currentCall?.cancel()
         }
         if (!connectStarted) {
             connectStarted = true
@@ -122,15 +157,24 @@ class RustmoteService : Service() {
                     // Never let the connection thread kill the whole process
                     // (the WebView remote must keep working on its own).
                     updateNotification(waitingText())
+                } finally {
+                    // Allow a later onStartCommand to restart the loop if
+                    // this thread ever dies (e.g. after a settings fix).
+                    connectStarted = false
+                    signalStateChanged()
                 }
             }.start()
         }
+        signalStateChanged()
         return START_STICKY
     }
 
     override fun onDestroy() {
         destroyed = true
-        wifiAvailable = false
+        synchronized(stateLock) {
+            wifiNetworks.clear()
+            stateLock.notifyAll()
+        }
         socket?.cancel()
         currentCall?.cancel()
         downloads.shutdownNow()
@@ -147,18 +191,38 @@ class RustmoteService : Service() {
 
     private fun registerWifiCallback() {
         val manager = getSystemService(ConnectivityManager::class.java)
+        try {
+            for (network in manager.allNetworks) {
+                val caps = manager.getNetworkCapabilities(network)
+                if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) {
+                    synchronized(stateLock) { wifiNetworks.add(network) }
+                }
+            }
+        } catch (ignored: Exception) {
+        }
         val request = NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .build()
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                wifiAvailable = true
+                synchronized(stateLock) {
+                    wifiNetworks.add(network)
+                    stateLock.notifyAll()
+                }
             }
 
             override fun onLost(network: Network) {
-                wifiAvailable = false
-                socket?.cancel()
-                currentCall?.cancel()
+                // AP band/roamer switches deliver onAvailable(new) before
+                // onLost(old): only tear down when no Wi-Fi remains.
+                val noneLeft = synchronized(stateLock) {
+                    wifiNetworks.remove(network)
+                    stateLock.notifyAll()
+                    wifiNetworks.isEmpty()
+                }
+                if (noneLeft) {
+                    socket?.cancel()
+                    currentCall?.cancel()
+                }
             }
         }
         callback = cb
@@ -172,24 +236,57 @@ class RustmoteService : Service() {
     // ── Connection loop: backoff 2s → 60s, only while WiFi is present ──
 
     private fun connectLoop() {
-        var backoffMs = 2_000L
-        while (!destroyed) {
-            if (!Prefs.isPaired(this) || !wifiAvailable) {
-                sleepQuiet(500)
-                continue
+        fun advanceBackoff() {
+            backoffMs.updateAndGet { current -> (current * 2).coerceAtMost(60_000L) }
+        }
+        fun consumeReconnect(): Boolean {
+            val was = reconnectRequested
+            if (was) {
+                reconnectRequested = false
+                backoffMs.set(2_000L)
             }
+            return was
+        }
+        while (!destroyed) {
+            // Idle until paired and on Wi-Fi; callbacks signal stateLock.
+            synchronized(stateLock) {
+                while (!destroyed &&
+                    !(Prefs.isPaired(this@RustmoteService) && hasWifi())
+                ) {
+                    try {
+                        stateLock.wait()
+                    } catch (ignored: InterruptedException) {
+                    }
+                }
+            }
+            if (destroyed) break
+            consumeReconnect()
             socketClosed = false
             lastPongAt = System.currentTimeMillis()
-            val wsUrl = Prefs.baseUrl(this)
-                .replaceFirst("https://", "wss://")
-                .replaceFirst("http://", "ws://") + "/ws?t=${Uri.encode(Prefs.token(this))}"
+            val baseHttp = Prefs.baseUrl(this).toHttpUrlOrNull()
+            if (baseHttp == null) {
+                // Malformed saved pairing: wait out the backoff
+                // (signal-interruptible) and retry; fixing settings signals.
+                waitInterruptibly(backoffMs.get())
+                if (!consumeReconnect() && !destroyed && hasWifi() &&
+                    Prefs.isPaired(this)
+                ) {
+                    advanceBackoff()
+                }
+                continue
+            }
+            val wsUrl = baseHttp.newBuilder()
+                .scheme(if (baseHttp.scheme == "https") "wss" else "ws")
+                .addPathSegment("ws")
+                .addQueryParameter("t", Prefs.token(this))
+                .build()
             val request = Request.Builder().url(wsUrl).build()
             val listener = object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     lastPongAt = System.currentTimeMillis()
-                    backoffMs = 2_000L
+                    backoffMs.set(2_000L)
                     updateNotification("Conectado a ${Prefs.host(this@RustmoteService)}")
-                    downloads.execute { fetchPcName(this@RustmoteService) }
+                    executeGuarded { fetchPcName(this@RustmoteService) }
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
@@ -207,7 +304,7 @@ class RustmoteService : Service() {
                             // a "Recibir todo" action instead of losing it.
                             if (Prefs.autoReceive(this@RustmoteService)) {
                                 Prefs.clearPendingOffer(this@RustmoteService)
-                                downloads.execute { downloadOffer(message) }
+                                executeGuarded { downloadOffer(message) }
                             } else {
                                 // Always keep it: if the user later opens the
                                 // app (e.g. tapping the notification body),
@@ -222,47 +319,64 @@ class RustmoteService : Service() {
                 override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                     webSocket.close(code, reason)
                     socketClosed = true
+                    signalStateChanged()
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     socketClosed = true
+                    signalStateChanged()
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                     socketClosed = true
+                    signalStateChanged()
                 }
             }
             socket = wsClient.newWebSocket(request, listener)
 
-            var sincePingMs = 0L
-            while (!destroyed && wifiAvailable && !socketClosed) {
-                sleepQuiet(250)
-                sincePingMs += 250
-                if (sincePingMs >= 60_000) {
-                    sincePingMs = 0
-                    if (System.currentTimeMillis() - lastPongAt > 90_000) {
+            // Connected: sleep until the next ping deadline or a state
+            // change (socket closed, Wi-Fi lost, reconnect requested).
+            // Single keepalive: this JSON ping doubles as zombie check.
+            var nextPingAt = System.currentTimeMillis() + 60_000L
+            while (!destroyed && hasWifi() && !socketClosed && !reconnectRequested) {
+                val waitMs = (nextPingAt - System.currentTimeMillis()).coerceAtLeast(0L)
+                if (waitMs > 0) {
+                    synchronized(stateLock) {
+                        if (!destroyed && hasWifi() && !socketClosed &&
+                            !reconnectRequested
+                        ) {
+                            try {
+                                stateLock.wait(waitMs)
+                            } catch (ignored: InterruptedException) {
+                            }
+                        }
+                    }
+                }
+                if (destroyed || !hasWifi() || socketClosed || reconnectRequested) break
+                val now = System.currentTimeMillis()
+                if (now >= nextPingAt) {
+                    if (now - lastPongAt > 90_000L) {
                         socket?.cancel()
                         break
                     }
                     socket?.send("{\"t\":\"ping\"}")
+                    nextPingAt = now + 60_000L
                 }
             }
             socket?.cancel()
             socket = null
 
-            if (!destroyed && wifiAvailable && Prefs.isPaired(this)) {
+            if (!destroyed && hasWifi() && Prefs.isPaired(this)) {
                 updateNotification(waitingText())
-                sleepQuiet(backoffMs)
-                backoffMs = (backoffMs * 2).coerceAtMost(60_000L)
+                if (!consumeReconnect()) {
+                    waitInterruptibly(backoffMs.get())
+                    if (!consumeReconnect() && !destroyed && hasWifi() &&
+                        Prefs.isPaired(this)
+                    ) {
+                        advanceBackoff()
+                    }
+                }
             }
-        }
-    }
-
-    private fun sleepQuiet(ms: Long) {
-        try {
-            Thread.sleep(ms)
-        } catch (ignored: InterruptedException) {
-            Thread.currentThread().interrupt()
         }
     }
 
@@ -466,7 +580,7 @@ class RustmoteService : Service() {
     // ── Notifications ──
 
     private fun waitingText(): String =
-        if (wifiAvailable) "Esperando al PC" else "Esperando al PC (sin WiFi)"
+        if (hasWifi()) "Esperando al PC" else "Esperando al PC (sin WiFi)"
 
     private fun startForegroundWith(text: String) {
         val notification = buildNotification(text, -1)
@@ -548,7 +662,7 @@ class RustmoteService : Service() {
             } else {
                 "$from quiere enviarte $count archivos"
             }
-            val downloadIntent = PendingIntent.getService(
+            val downloadIntent = PendingIntent.getForegroundService(
                 this, DOWNLOAD_REQUEST_CODE,
                 Intent(this, RustmoteService::class.java).setAction(ACTION_DOWNLOAD_PENDING),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -626,6 +740,7 @@ class RustmoteService : Service() {
         private const val OPEN_APP_REQUEST_CODE = 3001
         private const val DOWNLOAD_REQUEST_CODE = 3002
         const val ACTION_DOWNLOAD_PENDING = "com.rustmote.android.ACTION_DOWNLOAD_PENDING"
+        const val ACTION_RECONNECT = "com.rustmote.android.ACTION_RECONNECT"
 
         /** True while MainActivity (the WebView) is started; the web popup
          *  owns file offers then, so the service must not also notify. */
