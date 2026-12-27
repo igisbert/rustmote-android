@@ -3,6 +3,13 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val ksPath = System.getenv("KEYSTORE_PATH")
+val ksStorePass = System.getenv("STORE_PASSWORD")
+val ksAlias = System.getenv("KEY_ALIAS")
+val ksKeyPass = System.getenv("KEY_PASSWORD")
+val hasSigning = !ksPath.isNullOrBlank() && !ksStorePass.isNullOrBlank() &&
+    !ksAlias.isNullOrBlank()
+
 android {
     namespace = "com.rustmote.android"
     compileSdk = 35
@@ -12,7 +19,22 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 1
-        versionName = "1.0"
+        versionName = "1.0.0"
+        ndk {
+            abiFilters.add("arm64-v8a")
+        }
+    }
+
+    signingConfigs {
+        if (hasSigning) {
+            create("release") {
+                storeFile = file(ksPath!!)
+                storeType = "PKCS12"
+                storePassword = ksStorePass
+                keyAlias = ksAlias
+                keyPassword = if (!ksKeyPass.isNullOrBlank()) ksKeyPass else ksStorePass
+            }
+        }
     }
 
     compileOptions {
@@ -25,7 +47,15 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            if (hasSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 }
