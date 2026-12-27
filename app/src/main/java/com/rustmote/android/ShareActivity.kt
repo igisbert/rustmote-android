@@ -29,6 +29,8 @@ class ShareActivity : Activity() {
 
     private data class ShareItem(val uri: Uri, val name: String, val size: Long)
 
+    private class RowHolder(val name: TextView, val size: TextView)
+
     private lateinit var statusText: TextView
     private lateinit var sendBtn: Button
     private val items = mutableListOf<ShareItem>()
@@ -60,11 +62,23 @@ class ShareActivity : Activity() {
                     convertView: View?,
                     parent: ViewGroup
                 ): View {
-                    val row = convertView ?: LayoutInflater.from(this@ShareActivity)
-                        .inflate(R.layout.share_item, parent, false)
+                    val holder: RowHolder
+                    val row: View
+                    if (convertView == null) {
+                        row = LayoutInflater.from(this@ShareActivity)
+                            .inflate(R.layout.share_item, parent, false)
+                        holder = RowHolder(
+                            row.findViewById(R.id.nameText),
+                            row.findViewById(R.id.sizeText)
+                        )
+                        row.tag = holder
+                    } else {
+                        row = convertView
+                        holder = row.tag as RowHolder
+                    }
                     val item = getItem(position)!!
-                    row.findViewById<TextView>(R.id.nameText).text = item.name
-                    row.findViewById<TextView>(R.id.sizeText).text = formatSize(item.size)
+                    holder.name.text = item.name
+                    holder.size.text = formatSize(item.size)
                     return row
                 }
             }
