@@ -430,7 +430,7 @@ class RustmoteService : Service() {
 
         val done = files.length() - failed
         updateNotification(
-            if (failed == 0) "Recibidos $done archivo(s) ✓"
+            if (failed == 0) "Recibidos $done archivo(s)"
             else "Error al recibir ($failed de ${files.length()})"
         )
         // Audible arrival notice on the HIGH-importance offers channel; the
@@ -723,7 +723,7 @@ class RustmoteService : Service() {
     ) {
         try {
             val text = if (failed == 0) {
-                "Recibidos $done archivo(s) ✓"
+                "Recibidos $done archivo(s)"
             } else {
                 "Error al recibir ($failed de $total)"
             }

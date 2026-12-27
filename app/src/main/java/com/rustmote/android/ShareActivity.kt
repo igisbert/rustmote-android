@@ -205,7 +205,7 @@ class ShareActivity : Activity() {
         }
         runOnUiThread {
             if (!isFinishing) {
-                Toast.makeText(this, "Enviado al PC ✓", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Enviado al PC", Toast.LENGTH_SHORT).show()
                 finish()
             }
         }

@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsets
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -20,6 +21,7 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ProgressBar
 import org.json.JSONObject
@@ -109,7 +111,21 @@ class MainActivity : Activity() {
         }
         requestNotificationsOnce()
         setContentView(R.layout.activity_main)
-        findViewById<android.view.View>(R.id.mainRoot).applySystemBarsPadding()
+        // The web UI now pads its own header/nav with env(safe-area-inset-*),
+        // so the root must NOT also pad: that double-counted the status
+        // bar and pushed the web header below the native gear. Only the
+        // gear's top margin follows the system-bar inset (API 30+).
+        val gearBtn = findViewById<ImageButton>(R.id.gearBtn)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val baseTopMargin = (9 * resources.displayMetrics.density).toInt()
+            findViewById<View>(R.id.mainRoot).setOnApplyWindowInsetsListener { _, insets ->
+                val top = insets.getInsets(WindowInsets.Type.systemBars()).top
+                val params = gearBtn.layoutParams as FrameLayout.LayoutParams
+                params.topMargin = baseTopMargin + top
+                gearBtn.layoutParams = params
+                insets
+            }
+        }
         webView = findViewById(R.id.webView)
         loadSpinner = findViewById(R.id.loadSpinner)
         // The web UI is black: avoid a white flash while the first frame
@@ -260,7 +276,7 @@ class MainActivity : Activity() {
         }
         webView.addJavascriptInterface(RustmoteNative(this), "RustmoteNative")
 
-        findViewById<ImageButton>(R.id.gearBtn).setOnClickListener {
+        gearBtn.setOnClickListener {
             startActivity(Intent(this, PairActivity::class.java))
         }
 

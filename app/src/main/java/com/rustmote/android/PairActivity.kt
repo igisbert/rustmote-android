@@ -87,7 +87,7 @@ class PairActivity : Activity() {
         val powerManager = getSystemService(PowerManager::class.java)
         val exempt = powerManager?.isIgnoringBatteryOptimizations(packageName) == true
         if (exempt) {
-            batteryBtn.text = "Uso en segundo plano permitido ✓"
+            batteryBtn.text = "Uso en segundo plano permitido"
             batteryBtn.isEnabled = false
             batteryBtn.setTextColor(Color.parseColor("#A1A4A5"))
         } else {
